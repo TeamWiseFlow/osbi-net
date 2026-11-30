@@ -112,52 +112,107 @@ function readDom(maxSegments = 1200) {
         return pairs.length >= 2 && labels.filter(label => distinctiveInfoLabel.test(label)).length >= 2 &&
             labels.some(label => identifierInfoLabel.test(label)) ? labels : null;
     };
+    // Resolve spans into a rectangular grid before assigning column labels.
+    // Reuse the originating cell for row spans so each record keeps its group.
+    const tableGrid = (table, rows) => {
+        if (table.querySelector('table'))
+            return null;
+        const grid = rows.map(() => []);
+        const sectionEnds = new Map();
+        rows.forEach((row, index) => sectionEnds.set(row.parentElement, index + 1));
+        for (let index = 0; index < rows.length; index++) {
+            const row = rows[index];
+            let column = 0;
+            const sectionRows = sectionEnds.get(row.parentElement) - index;
+            for (const cell of row.cells) {
+                for (const attribute of ['rowspan', 'colspan']) {
+                    const raw = cell.getAttribute(attribute)?.trim();
+                    if (raw && (!/^\d+$/.test(raw) || (attribute === 'colspan' && Number(raw) === 0)))
+                        return null;
+                }
+                const height = cell.rowSpan === 0 ? sectionRows : cell.rowSpan;
+                const width = cell.colSpan;
+                while (grid[index][column])
+                    column++;
+                if (height > sectionRows || column + width > 256 || (column + width) * rows.length > 100000)
+                    return null;
+                for (let r = index; r < index + height; r++)
+                    for (let c = column; c < column + width; c++) {
+                        if (grid[r][c])
+                            return null;
+                        grid[r][c] = cell;
+                    }
+                column += width;
+            }
+        }
+        const width = grid.reduce((width, row) => Math.max(width, row.length), 0);
+        return width && grid.every(row => row.length === width && Array.from(row).every(Boolean)) ? grid : null;
+    };
     for (const table of document.querySelectorAll('table')) {
         const rows = [...table.rows];
-        let header = table.tHead?.rows[0] || rows[0];
-        if (!header)
+        if (!rows.length || !visible(table))
             continue;
-        // Government tables often put a full-width title before the column
-        // labels. It is a caption row, not a one-column header. Only accept
-        // leading titles spanning the exact width of a regular header row.
-        const titleRows = new Set();
-        for (const row of rows) {
-            const cells = [...row.cells];
-            if (cells.length !== 1 || cells[0].colSpan <= 1 || cells[0].rowSpan !== 1)
-                break;
-            titleRows.add(row);
-        }
-        if (titleRows.size) {
-            const candidate = rows[titleRows.size];
-            const width = candidate?.cells.length || 0;
-            if (width > 1 && [...candidate.cells].every(cell => cell.colSpan === 1 && cell.rowSpan === 1) &&
-                [...titleRows].every(row => row.cells[0].colSpan === width))
-                header = candidate;
-            else
-                titleRows.clear();
-        }
-        const labels = [...header.cells].map(el => el.innerText.trim());
         const infoLabels = keyValueInfoLabels(table);
         if (infoLabels) {
             infoTables++;
             metadataNodes.add(table);
             metadataEvidence.push({ path: pathOf(table), text: infoLabels.join(' / '), selector: 'key-value-info-table' });
-            tables.set(table, { labels, header, metadataColumns: [], simple: false });
             continue;
         }
-        const simple = rows.every(row => titleRows.has(row) || (row.cells.length === labels.length &&
-            [...row.cells].every(cell => cell.colSpan === 1 && cell.rowSpan === 1)));
-        const metadataColumns = simple ? labels.flatMap((label, index) => metaColumn.test(label) ? [index] : []) : [];
-        if (!simple) {
+        const grid = tableGrid(table, rows);
+        if (!grid) {
             complexTables++;
-            if ([...table.querySelectorAll('th'), ...header.cells].some(cell => metaColumn.test(cell.innerText.trim())))
+            if ([...table.querySelectorAll('th'), ...rows[0].cells].some(cell => metaColumn.test(cell.innerText.trim())))
                 metadataUnresolved = true;
+            tables.set(table, { metadataColumns: [], titleRows: new Set(), noteRows: new Set(), headerRows: new Set() });
+            continue;
         }
-        tables.set(table, { labels, header, titleRows, metadataColumns, simple });
-        for (const row of rows.filter(row => !titleRows.has(row)))
-            for (const index of metadataColumns)
-                if (row.cells[index])
-                    metadataNodes.add(row.cells[index]);
+        const width = grid[0].length;
+        const fullWidth = row => row.cells.length === 1 && row.cells[0].colSpan === width && row.cells[0].rowSpan === 1 && width > 1;
+        const titleRows = new Set();
+        for (const row of rows) {
+            if (!fullWidth(row))
+                break;
+            titleRows.add(row);
+        }
+        const noteRows = new Set(rows.filter(row => !titleRows.has(row) && fullWidth(row)));
+        const candidates = rows.filter(row => !titleRows.has(row) && !noteRows.has(row));
+        const headerRows = new Set();
+        for (const row of candidates) {
+            if (row.parentElement !== table.tHead && ![...row.cells].every(cell => cell.tagName === 'TH'))
+                break;
+            headerRows.add(row);
+        }
+        const first = candidates[0];
+        // Blank form fields are not column headings. Keep such forms as cells
+        // in source order, with their original spans and inherited row context.
+        if (!headerRows.size && first && (titleRows.size || [...first.cells].every(cell => cell.colSpan === 1)) &&
+            [...first.cells].every(cell => cell.rowSpan === 1 && cell.innerText.trim()))
+            headerRows.add(first);
+        if (rows.some(row => !headerRows.has(row) && grid[row.rowIndex].some(cell => headerRows.has(cell.parentElement))))
+            headerRows.clear();
+        const labels = Array.from({ length: width }, (_, index) => [...new Set(
+            [...headerRows].map(row => grid[row.rowIndex][index].innerText.trim()).filter(Boolean))].join(' / '));
+        const metadataColumns = labels.flatMap((label, index) => metaColumn.test(label.split(' / ').at(-1)) ? [index] : []);
+        if (!headerRows.size && first && [...first.cells].some(cell => metaColumn.test(cell.innerText.trim())))
+            metadataUnresolved = true;
+        const rowCells = new Map();
+        rows.forEach((row, index) => {
+            const cells = grid[index];
+            rowCells.set(row, [...new Set(cells)].map(cell => {
+                const columns = cells.flatMap((value, column) => value === cell ? [column] : []);
+                const metadata = columns.filter(column => metadataColumns.includes(column));
+                const standalone = titleRows.has(row) || noteRows.has(row);
+                if (!standalone && metadata.length) {
+                    if (metadata.length === columns.length)
+                        metadataNodes.add(cell);
+                    else if (!headerRows.has(row))
+                        metadataUnresolved = true;
+                }
+                return { cell, label: standalone ? '' : [...new Set(columns.map(column => labels[column]).filter(Boolean))].join(' / ') };
+            }));
+        });
+        tables.set(table, { labels, grid, rowCells, titleRows, noteRows, headerRows, metadataColumns });
     }
     const excluded = el => {
         for (let p = el; p && p !== document.body; p = p.parentElement)
@@ -216,7 +271,9 @@ function readDom(maxSegments = 1200) {
     const allWithin = (nodes, selector) => [...new Set(nodes.flatMap(node => node.nodeType === Node.ELEMENT_NODE ?
             [...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector)] : []))];
     function emit(el, nodes = [el], partial = false) {
-        const text = clean(partial ? nodes.map(rendered).join('') : rendered(el));
+        const spec = el.tagName === 'TR' ? tables.get(el.closest('table')) : null;
+        const cellText = spec?.rowCells?.get(el)?.map(({ cell }) => rendered(cell));
+        const text = clean(cellText?.some(text => text.trim()) ? cellText.join(' | ') : partial ? nodes.map(rendered).join('') : rendered(el));
         const imageOffset = image => {
             let found = false;
             const before = node => {
@@ -255,12 +312,15 @@ function readDom(maxSegments = 1200) {
             regionPath: pathOf(el.closest('article') || target),
             partial, rawText: partial ? text : el.innerText, containsMeta: !partial && [...metadataNodes].some(x => el.contains(x)), links, images };
         if (el.tagName === 'TR') {
-            const spec = tables.get(el.closest('table'));
             const title = spec?.titleRows?.has(el);
-            segment.kind = title ? 'table-title' : spec?.header === el ? 'table-header' : 'table-row';
-            segment.cells = [...el.cells].flatMap((cell, index) => title || !spec?.metadataColumns.includes(index) ? [{ label: !title && spec?.simple ? spec.labels[index] : '', text: clean(rendered(cell)), colSpan: cell.colSpan, rowSpan: cell.rowSpan }] : []);
-            segment.itemMeta = title ? {} : Object.fromEntries((spec?.metadataColumns || []).map(index => [spec.labels[index], el.cells[index]?.innerText.trim() || '']));
-            if (!title && spec?.metadataColumns.length)
+            const note = spec?.noteRows?.has(el);
+            segment.kind = title ? 'table-title' : note ? 'table-note' : spec?.headerRows?.has(el) ? 'table-header' : 'table-row';
+            segment.cells = (spec?.rowCells?.get(el) || [...el.cells].map(cell => ({ cell, label: '' })))
+                .filter(({ cell }) => !excluded(cell))
+                .map(({ cell, label }) => ({ label, text: clean(rendered(cell)), colSpan: cell.colSpan, rowSpan: cell.rowSpan }));
+            segment.itemMeta = title || note ? {} : Object.fromEntries((spec?.metadataColumns || [])
+                .map(index => [spec.labels[index], spec.grid[el.rowIndex][index].innerText.trim()]));
+            if (!title && !note && spec?.metadataColumns.length)
                 segment.containsMeta = true;
         }
         segments.push(segment);

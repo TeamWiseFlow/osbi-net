@@ -138,9 +138,12 @@ previous sources have finished; starting a source never resets another source's
 active verification. Visible mode needs a graphical session (or a virtual desktop).
 
 Only login/verification gates and explicit manual workflow steps request human
-action. Complex tables or unresolved metadata that the extractor cannot reliably
-parse fail that page with `CAPTURE_UNSUPPORTED`; other pages continue. Capture
-failure notifications show the full page URL as a link that opens in a new tab,
+action. Tables with consistent merged cells are supported, including categories
+spanning multiple rows, grouped column headings, notes and blank forms. Each
+record retains its category to preserve the association with its values.
+Tables with overlapping or incomplete cells, or metadata that the extractor
+cannot reliably separate, fail that page with `CAPTURE_UNSUPPORTED`; other pages
+continue. Capture failure notifications show the full page URL as a link that opens in a new tab,
 including saved notifications. Truncated captures get the configured headless
 grace period, then fail with `CAPTURE_PARTIAL` if still incomplete. Neither
 extraction error switches the profile to headed mode or creates a manual prompt.
