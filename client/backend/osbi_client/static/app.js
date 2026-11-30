@@ -545,9 +545,12 @@ async function tasksPage(version) {
         ...(sendFileBox ? [field(t("Document delivery"), el("label", { class: "jev-switch" }, sendFileBox, el("span", {}, t("Send DOCX file"))), t("Also send DOCX outside dry-run. wechat-linux-container reports file_not_supported; Awada supports files."))] : []),
         ...(docxFilename ? [field(t("DOCX filename"), docxFilename, t("Base name only. _YYYYMMDD.docx is appended automatically; Markdown and digest filenames stay the same."))] : []),
         field(taskName === "topnews" ? t("Do you Know fact selection prompt") : t("Analysis/digest prompt"), taskPrompt, t("Replaces the default task prompt. Leave blank for built-in defaults."), true)),
-        el("div", { class: "card-title" }, el("h3", {}, t("Delivery targets")), addBoard),
-        targets,
-        ...task.boards.map((board, index) => boardCard(board, index, taskName, () => { task.boards.splice(index, 1); render(); }))));
+        el("div", { class: "task-group" },
+          el("div", { class: "task-group-title" }, el("h3", {}, t("Delivery targets"))),
+          targets),
+        el("div", { class: "task-group" },
+          el("div", { class: "task-group-title" }, el("h3", {}, t("Board settings")), addBoard),
+          ...task.boards.map((board, index) => boardCard(board, index, taskName, () => { task.boards.splice(index, 1); render(); })))));
   }
   function render() {
     const scroll = Number(window.scrollY || 0);

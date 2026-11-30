@@ -260,6 +260,7 @@
   "Analysis/digest prompt": "综合解读/导读 Prompt",
   "Replaces the default task prompt. Leave blank for built-in defaults.": "填写后完全覆盖默认任务级 prompt；留空使用内置默认。",
   "Delivery targets": "发送目标",
+  "Board settings": "板块设定",
   "Sections saved": "Sections 已保存",
   "Save sections": "保存 Sections",
   "Output copy saved": "输出文案已保存",
