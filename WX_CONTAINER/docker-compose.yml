@@ -10,7 +10,7 @@ services:
       - /bin/sh
       - -ec
       - |
-        chown wechat:wechat /home/wechat/config.toml
+        chown wechat:wechat /home/wechat/config.toml /home/wechat/Documents
         exec /usr/local/bin/start.sh
     stdin_open: true
     tty: true
@@ -27,6 +27,7 @@ services:
       - "127.0.0.1:8899:8899"
     volumes:
       - wechat-data:/home/wechat/.xwechat
+      - wechat-documents:/home/wechat/Documents
       - type: bind
         source: ./config.toml
         target: /home/wechat/config.toml
@@ -45,3 +46,4 @@ services:
 
 volumes:
   wechat-data:
+  wechat-documents:
