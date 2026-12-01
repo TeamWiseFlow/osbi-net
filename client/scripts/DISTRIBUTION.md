@@ -54,11 +54,13 @@ gh workflow run build-client-dist.yml --ref dev -f tag=v0.1.0-ci.1
 ```
 
 Manual runs upload the archive and its `.sha256` sidecar as an Actions artifact
-retained for 14 days. They do not create or update a GitHub release. Publishing
-a `v*` tag builds that tag and attaches both files to its GitHub release, with
-the same Actions artifact retained. Creating a tag/release is a separate release
-operation, not a side effect of developing the installer. The workflow must be
-present on the repository's default branch before GitHub accepts manual dispatch.
+retained for 14 days. They do not create or update a GitHub release. Pushing a
+test tag containing `-ci.`, such as `v0.1.0-ci.1`, also builds an artifact without
+publishing a release; this works before the workflow reaches the default branch.
+Other `v*` tags build that tag and attach both files to its GitHub release, with
+the same Actions artifact retained. Creating a release is a separate operation,
+not a side effect of developing the installer. The workflow must be present on
+the repository's default branch before GitHub accepts manual dispatch.
 
 The AtomGit code mirror is `https://atomgit.com/wiseflow/osbi-net`. Synchronize
 the same tag, create its release in AtomGit and upload the **unchanged archive and
