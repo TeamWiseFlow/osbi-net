@@ -16,7 +16,7 @@ def main():
     for name in ['osbi-manage','osbi-query']:
         shutil.copytree(project/'client/skills'/name,destination/name,dirs_exist_ok=True)
     print('Installed OSBI management/query skills. Existing host profiles were not modified.')
-    print('Start the local backend, then launch client/scripts/deepseek-harness/run.sh to apply the MCP overlay.')
+    print('Configure your DSH host to use the local backend through the OSBI MCP adapter.')
 
 
 if __name__=='__main__':main()

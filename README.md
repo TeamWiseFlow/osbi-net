@@ -39,6 +39,12 @@ no standalone info/summary stage. The client does not keep a persistent graph re
 
 ## Start a Client
 
+For Ubuntu 22.04+ amd64, use the [tarball quick installer](client/README.md#quick-install-ubuntu-amd64).
+It installs and immediately starts the backend as `osbi-client.service`, managed
+entirely with `systemctl --user`. It also installs pinned DeepSeek Harness from
+npm, starts `dsh-feishu.service`, and installs two skills into `~/.dsh/skills`. GitHub and domestic AtomGit
+installers are available, including proxy support.
+
 On the client host, from the repository root:
 
 ```bash

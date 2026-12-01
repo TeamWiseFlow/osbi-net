@@ -10,6 +10,9 @@ backend; `--data`/`--url` precede the command. Defaults: `OSBI_CLIENT_DATA` is
 `~/.osbi/client`, `OSBI_CLIENT_URL` is `http://127.0.0.1:8781`. Read `settings` for
 report interests. Configuration, acquisition and full backend report generation
 belong to `osbi-manage`; queries do not start capture or change server schemas.
+For the default tarball installation, the CLI executable is
+`~/osbi-client/current/.venv/bin/osbi-client`; use that absolute path in the
+examples below if `osbi-client` is not on PATH. Adjust for a custom program root.
 
 ## Entities and paths
 

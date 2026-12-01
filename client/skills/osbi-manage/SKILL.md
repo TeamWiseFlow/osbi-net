@@ -17,9 +17,13 @@ MCP tools use `OSBI_CLIENT_DATA` (default `~/.osbi/client`) and `OSBI_CLIENT_URL
 `serverUrl` identifies the shared server. Match both local variables to the
 running instance; a different data directory has a different local token.
 MCP does not start a daemon. If it is unavailable, report the connection problem;
-start or install it when that is part of the user's request. Installation from
-checkout root uses `bash client/scripts/install.sh --agent dsh`; startup uses
-`bash client/scripts/run.sh`. Other agent hosts use the same MCP/CLI backend.
+start or install it when that is part of the user's request. Tarball installations
+use `systemctl --user start|stop|restart|status osbi-client.service`; the CLI and
+MCP executables are `~/osbi-client/current/.venv/bin/osbi-client` and
+`~/osbi-client/current/.venv/bin/osbi-mcp` (adjust for a custom program root).
+Source installation from checkout root uses `bash client/scripts/install.sh --agent dsh`;
+source startup uses `bash client/scripts/run.sh`. Other agent hosts use the same
+MCP/CLI backend.
 
 CLI equivalents (global options precede the command):
 

@@ -1,0 +1,87 @@
+name: Build Client Tarball
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag (for example v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: client-dist-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    env:
+      PIP_INDEX_URL: https://pypi.org/simple
+      npm_config_registry: https://registry.npmjs.org
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - name: Build Ubuntu amd64 distribution
+        run: bash client/scripts/build-dist.sh "$RELEASE_TAG" "$RUNNER_TEMP/out"
+      - name: Install, start and upgrade using the packaged runtime
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$(id -u).service"
+          export OSBI_HOME="$RUNNER_TEMP/osbi-client"
+          export OSBI_CLIENT_DATA="$RUNNER_TEMP/client-state"
+          export OSBI_TARBALL="$RUNNER_TEMP/out/osbi-client-${RELEASE_TAG}-ubuntu-amd64.tar.gz"
+          mkdir -p "$OSBI_HOME"
+          printf 'OSBI_CLIENT_DATA=%s\n' "$OSBI_CLIENT_DATA" > "$OSBI_HOME/service.env"
+          trap 'systemctl --user stop osbi-client.service dsh-feishu.service || true; journalctl --user -u osbi-client.service -u dsh-feishu.service --no-pager -n 80' EXIT
+          bash client/install.sh --tag "$RELEASE_TAG"
+          client="$OSBI_HOME/current/.venv/bin/osbi-client"
+          for attempt in {1..30}; do
+            if "$client" status > "$RUNNER_TEMP/status.json"; then break; fi
+            sleep 1
+          done
+          "$client" status
+          systemctl --user is-active --quiet dsh-feishu.service
+          "$OSBI_HOME/current/tools/node/bin/node" "$OSBI_HOME/current/tools/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" --version
+          printf '{"maxUrls":31}' | "$client" configure
+          first_release="$(readlink "$OSBI_HOME/current")"
+          bash client/install.sh --tag "$RELEASE_TAG"
+          test "$(readlink "$OSBI_HOME/current")" != "$first_release"
+          "$client" config > "$RUNNER_TEMP/config.json"
+          "$OSBI_HOME/current/.venv/bin/python" - "$RUNNER_TEMP/config.json" <<'PY'
+          import importlib.util, json, sys
+          from pathlib import Path
+          config = json.loads(Path(sys.argv[1]).read_text())
+          assert config["maxUrls"] == 31
+          assert importlib.util.find_spec("wiseflow_server") is None
+          assert importlib.util.find_spec("osbi_server") is None
+          for skill in ("osbi-manage", "osbi-query"):
+              assert (Path.home() / ".dsh/skills" / skill / "SKILL.md").is_file()
+          PY
+          systemctl --user stop osbi-client.service dsh-feishu.service
+          if systemctl --user is-active --quiet osbi-client.service; then exit 1; fi
+          systemctl --user start osbi-client.service dsh-feishu.service
+          systemctl --user is-active --quiet osbi-client.service
+          systemctl --user is-active --quiet dsh-feishu.service
+      - uses: actions/upload-artifact@v4
+        with:
+          name: osbi-client-ubuntu-amd64
+          path: ${{ runner.temp }}/out/*
+          retention-days: 14
+      - name: Publish GitHub release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/out/* --clobber

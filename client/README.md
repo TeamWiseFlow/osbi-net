@@ -9,6 +9,88 @@ graph storage. The client does not keep a persistent graph replica.
 
 ## Install and Start
 
+### Quick Install: Ubuntu amd64
+
+On Ubuntu 22.04 or newer, run as your desktop user:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TeamWiseFlow/osbi-net/dev/client/install.sh | bash
+```
+
+For the domestic AtomGit route:
+
+```bash
+curl -fsSL https://raw.atomgit.com/wiseflow/osbi-net/raw/dev/client/install-atomgit.sh | bash
+```
+
+This downloads a checksum-verified release tarball into `~/osbi-client`, provisions
+managed Python/Node and browser libraries, installs browser resources and pinned DSH `0.2.2-rc.5` from npm, creates the
+backend and Feishu user units, then copies `osbi-manage` and `osbi-query` to
+`~/.dsh/skills`. It immediately enables and starts `osbi-client.service` and
+`dsh-feishu.service`. The bridge source is bundled; DSH is downloaded on installation.
+No Git checkout, system Python/Node, compiler or separate startup script is needed.
+Missing OS packages and user lingering may require sudo; run the installer itself
+without sudo. Lingering keeps the backend running after logout; visible browser
+interaction requires a logged-in graphical session.
+
+```bash
+systemctl --user status osbi-client.service dsh-feishu.service
+systemctl --user stop osbi-client.service dsh-feishu.service
+systemctl --user start osbi-client.service dsh-feishu.service
+systemctl --user restart osbi-client.service dsh-feishu.service
+journalctl --user -u osbi-client.service -u dsh-feishu.service -f
+```
+
+`osbi-client.service` runs acquisition, the dashboard and reports. `dsh-feishu.service`
+keeps the Feishu bridge resident and starts DSH ACP children as needed; there is
+no third DSH service. The bridge waits locally until its bot and model settings
+are ready. It does not contact placeholder bots.
+
+Configure your bot's App ID in `~/.dsh-feishu/config.json` and place its App Secret
+in the referenced `appSecretPath` file (`chmod 600` that file). Enable Feishu long
+connection events and publish the bot. Configure the DSH provider, credentials
+and default model using its Web profile:
+
+```bash
+bash "$HOME/osbi-client/current/client/scripts/deepseek-harness/run.sh"
+```
+
+This uses the already installed DSH. After saving model settings, the Web process
+can be closed; the two user services remain independent of that terminal.
+Restart `dsh-feishu.service` after subsequent configuration changes. Limit bot
+visibility and `allowedChats` to the users who should operate this desktop.
+
+Open **http://127.0.0.1:8781/settings** after installation. Re-run the same installer
+to upgrade; existing state in `~/.osbi/client`, browser profiles, DSH profiles, Feishu credentials/chat state and
+other skills are preserved. Dependencies are prepared before switching versions;
+service startup failure restores the previous program and unit. Previous releases
+remain in `~/osbi-client/releases`.
+
+The standard route uses GitHub and upstream package registries. The domestic route
+uses AtomGit, npmmirror, Aliyun PyPI/Ubuntu mirrors, and `https://ghfast.top` for
+remaining GitHub browser/model downloads. Override that prefix with
+`OSBI_GITHUB_PROXY` or `--github-proxy`. Neither route silently falls back to the
+other. Both also accept `--proxy URL` (or standard `HTTPS_PROXY`/`https_proxy`).
+For example, download the domestic script and install a specific release:
+
+```bash
+curl -fsSL https://raw.atomgit.com/wiseflow/osbi-net/raw/dev/client/install-atomgit.sh -o /tmp/osbi-install.sh
+bash /tmp/osbi-install.sh --tag v0.1.0 --proxy http://127.0.0.1:7890 \
+  --github-proxy https://ghfast.top --wechat-container mimicwx-linux
+```
+
+Use `--root /absolute/program/path` to change the program directory. Optional
+runtime overrides belong in `~/osbi-client/service.env`, for example
+`WECHAT_LINUX_CONTAINER_CONTAINER=mimicwx-linux`; restart the unit after editing.
+The service inherits the desktop's display environment. If you installed over SSH
+before logging into the desktop, run `systemctl --user import-environment DISPLAY
+WAYLAND_DISPLAY XAUTHORITY` from a desktop terminal, then restart the service.
+
+The release must first be built and published; source mirroring alone does not
+copy release attachments to AtomGit. See [distribution and publishing](scripts/DISTRIBUTION.md).
+
+### Source Installation
+
 Use a separate checkout and data directory for each client deployment. Linux
 x86_64 is the verified environment. The Bash installer has Linux/macOS x86_64 and
 arm64 paths; native Windows and macOS operation have not been verified. Supply
@@ -44,8 +126,8 @@ bash client/scripts/install.sh --systemd
 systemctl --user status osbi-client.service
 ```
 
-The generated unit runs `ExecStart=/bin/bash <checkout>/client/scripts/run.sh serve`.
-Always point an existing unit at `client/scripts/run.sh` instead of any wrapper
+The source installer's generated unit runs `ExecStart=/bin/bash <checkout>/client/scripts/run.sh serve`.
+For source installations, point an existing unit at `client/scripts/run.sh` instead of any wrapper
 script, and restart the service after upgrading the checkout so that changed code
 takes effect. The unit starts no display; add `Environment=DISPLAY=:0` to its
 `[Service]` section when a visible browser is required.

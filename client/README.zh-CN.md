@@ -7,6 +7,77 @@ Client 由常驻本地 backend、托管浏览器、dashboard、CLI 和 MCP 接�
 
 ## 安装与启动
 
+### 快捷安装：Ubuntu amd64
+
+在 Ubuntu 22.04 及以上版本，以当前桌面用户运行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TeamWiseFlow/osbi-net/dev/client/install.sh | bash
+```
+
+国内 AtomGit 线路：
+
+```bash
+curl -fsSL https://raw.atomgit.com/wiseflow/osbi-net/raw/dev/client/install-atomgit.sh | bash
+```
+
+安装程序将校验过 SHA-256 的 release tarball 安装到 `~/osbi-client`，准备自管 Python／Node、
+浏览器系统依赖与资源，并从 npm 安装锁定的 DSH `0.2.2-rc.5`。先创建 backend 和飞书用户服务，
+再将 `osbi-manage`、`osbi-query` 复制到 `~/.dsh/skills`，最后立即启用并启动
+`osbi-client.service` 和 `dsh-feishu.service`。飞书桥接源码包含在 tarball 中，DSH 在安装时下载。
+无需克隆源码、预装系统 Python／Node、编译工具或使用其他启动脚本。
+补齐系统包和开启用户 lingering 时可能需要 sudo；安装程序本身不要用 sudo 运行。
+Lingering 保证退出登录后 backend 仍常驻；有头浏览器操作仍需要已登录的图形会话。
+
+```bash
+systemctl --user status osbi-client.service dsh-feishu.service
+systemctl --user stop osbi-client.service dsh-feishu.service
+systemctl --user start osbi-client.service dsh-feishu.service
+systemctl --user restart osbi-client.service dsh-feishu.service
+journalctl --user -u osbi-client.service -u dsh-feishu.service -f
+```
+
+`osbi-client.service` 运行采集、dashboard 和报告；`dsh-feishu.service` 常驻飞书桥接，
+按需启动 DSH ACP 子进程，不创建第三个 DSH 服务。飞书和模型配置尚未完成时，桥接在本地等待，
+不会连接占位机器人。
+
+在 `~/.dsh-feishu/config.json` 中填写飞书 App ID，将 App Secret 写入对应 `appSecretPath`
+指向的文件，并将该文件权限设为 `600`。飞书应用需要开启长连接事件接收并发布机器人。
+通过 DSH Web profile 配置 provider、模型凭据和默认模型：
+
+```bash
+bash "$HOME/osbi-client/current/client/scripts/deepseek-harness/run.sh"
+```
+
+该命令使用已经安装的 DSH。保存模型设置后可以关闭 Web 进程，两个用户服务不依赖该终端。
+后续修改配置后重启 `dsh-feishu.service`。请通过机器人可见范围和 `allowedChats`
+限定可以操作这台桌面的用户。
+
+安装后打开 **http://127.0.0.1:8781/settings**。再次运行同一安装程序即可升级，保留
+`~/.osbi/client` 的状态、浏览器 Profile、DSH 配置、飞书凭据／聊天状态和其他技能。先准备新版本依赖，再切换服务；
+服务启动失败时恢复原程序和单元。旧版本保留在 `~/osbi-client/releases`。
+
+普通版使用 GitHub 和官方依赖源。国内版使用 AtomGit、npmmirror、阿里云 PyPI／Ubuntu 源，
+剩余 GitHub 浏览器／指纹模型资源默认经 `https://ghfast.top` 下载，可用 `OSBI_GITHUB_PROXY`
+或 `--github-proxy` 替换此前缀。两条线路不会静默回退到另一条。
+两版均支持 `--proxy URL`，也可使用标准 `HTTPS_PROXY`／`https_proxy`。例如，下载国内脚本后安装指定版本：
+
+```bash
+curl -fsSL https://raw.atomgit.com/wiseflow/osbi-net/raw/dev/client/install-atomgit.sh -o /tmp/osbi-install.sh
+bash /tmp/osbi-install.sh --tag v0.1.0 --proxy http://127.0.0.1:7890 \
+  --github-proxy https://ghfast.top --wechat-container mimicwx-linux
+```
+
+通过 `--root /absolute/program/path` 修改程序目录。运行环境覆盖项可写入
+`~/osbi-client/service.env`，例如 `WECHAT_LINUX_CONTAINER_CONTAINER=mimicwx-linux`，
+编辑后重启服务生效。服务继承桌面的显示环境；若在桌面登录前经 SSH 安装，登录后在桌面终端运行
+`systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY`，再重启服务。
+
+使用前需要构建并发布 release；代码镜像同步不会自动复制 AtomGit release 附件。
+参见[分发与发布说明](scripts/DISTRIBUTION.md)。
+
+### 源码安装
+
 每个 Client 部署使用独立的 checkout 和数据目录。已验证环境为 Linux x86_64。
 Bash 安装脚本包含 Linux／macOS 的 x86_64／arm64 路径，原生 Windows 和 macOS 运行尚未验证。
 需要 Bash、curl、tar、SHA-256 工具和浏览器系统依赖；有头浏览器还需要图形会话。
@@ -39,8 +110,8 @@ bash client/scripts/install.sh --systemd
 systemctl --user status osbi-client.service
 ```
 
-生成的单元执行 `ExecStart=/bin/bash <checkout>/client/scripts/run.sh serve`。
-已有单元请一律指向 `client/scripts/run.sh`，不要指向已移除的包装脚本；
+源码安装程序生成的单元执行 `ExecStart=/bin/bash <checkout>/client/scripts/run.sh serve`。
+源码安装的已有单元请指向 `client/scripts/run.sh`，不要指向已移除的包装脚本；
 升级 checkout 后需重启服务，新代码才会生效。该单元不启动图形会话，
 需要可见浏览器时在 `[Service]` 段增加 `Environment=DISPLAY=:0`。
 

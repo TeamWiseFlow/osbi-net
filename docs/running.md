@@ -7,6 +7,14 @@ Use the complete client manuals: [English](../client/README.md) ·
 
 ## Client Installation
 
+Ubuntu 22.04+ amd64 deployments can use the [tarball quick installer](../client/README.md#quick-install-ubuntu-amd64).
+It installs pinned DSH from npm, creates and starts the `osbi-client.service` and
+`dsh-feishu.service` user units, and copies the two DSH skills to their default
+path after the units are created. The bridge waits for bot/model configuration.
+See [distribution and publishing](../client/scripts/DISTRIBUTION.md) for artifact
+contents, download routes and release publishing. The instructions below apply
+to source checkouts.
+
 From the repository root:
 
 ```bash
