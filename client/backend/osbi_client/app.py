@@ -147,7 +147,7 @@ def create_app(data_dir=None, daemon=None):
     async def run_action(run_id: str, action: str, request: Request):
         body = await request.json()
         if action in {"resume", "cancel"}:
-            return app.state.daemon.act(run_id, action, body.get("promptId"))
+            return app.state.daemon.act(run_id, action, body.get("promptId"), body.get("pageId"))
         if action == "browser":
             row = app.state.daemon.state.one("SELECT * FROM runs WHERE id=?", (run_id,))
             if not row:

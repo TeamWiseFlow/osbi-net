@@ -43,7 +43,16 @@ function stats(items) {
   return el("div", { class: "stats" }, items.map(([symbol, label, value, word]) => el("div", { class: "stat" }, el("span", { class: "stat-icon" }, symbol), el("div", {}, el("div", { class: "stat-label" }, label), el("div", { class: "stat-value" + (word ? " word" : "") }, value)))));
 }
 function titlebar(title, controls = []) { return el("div", { class: "card-title" }, el("h2", {}, title), el("div", { class: "row" }, controls)); }
-const names = { pending: t("Queued"), running: t("Collecting"), waiting_for_user: t("Waiting for your action"), waiting_server: t("Waiting for shared server"), interrupted: t("Interrupted"), succeeded: t("Completed"), failed: t("Failed"), cancelled: t("Cancelled"), graph_pending: t("Awaiting graph extraction"), retry: t("Retry later") };
+const names = { pending: t("Queued"), waiting_manual: t("Queued for verification"), running: t("Collecting"), waiting_for_user: t("Waiting for your action"), waiting_server: t("Waiting for shared server"), interrupted: t("Interrupted"), succeeded: t("Completed"), failed: t("Failed"), cancelled: t("Cancelled"), graph_pending: t("Awaiting graph extraction"), retry: t("Retry later") };
+function pendingActions(runs) {
+  return runs.flatMap(run => {
+    const manual = (run.manualQueue || []).map(page => ({ ...run, manualPage: page, prompt: page.prompt,
+      promptUrl: page.url, error: page.error, state: page.state }));
+    if (["waiting_for_user", "interrupted"].includes(run.state) && !manual.some(item => item.state === run.state))
+      manual.push(run);
+    return manual;
+  });
+}
 function time(value) { return value ? i18n.date(value) : t("No completed data yet"); }
 function remote(path, options) { return api("server/" + path, options); }
 function safeUrl(url) { try { const u = new URL(url); return ["http:", "https:"].includes(u.protocol) ? u.href : "#"; } catch { return "#"; } }
@@ -301,7 +310,7 @@ async function settingsPage(version) {
     const forms = el("div", {}, el("div", { class: "note" }, t("Settings are local and each section saves independently. The backend holds customer keys. Saving does not send test messages or probe platform accounts.")),
       el("section", { class: "card form-card" }, titlebar(t("01 · Shared server"), [saveServer]), el("div", { class: "form-body form-grid" }, field(t("Service URL"), serverUrl, t("The shared server must use HTTPS.")), field(t("Customer key"), key, t("Leave blank to retain the current key. Its value is never returned.")), field(t("Custom CA"), ca, t("Leave blank for a public certificate."), true), field(t("Selection read timeout / seconds"), selectionTimeout, t("Default 300 seconds; independent of collection network timeouts. A timed-out request may still finish on the server."), true))),
       el("section", { class: "card form-card" }, titlebar(t("02 · Collection sources"), [el("button", { class: "small", onclick: () => { sources.push({ id: "source-" + (sources.length + 1), url: "", kind: "web", enabled: true, intervalMinutes: 0, profile: "default", steps: [], channels: [] }); renderSources(); } }, t("+ Add source")), saveSources]), el("div", { class: "form-body" }, el("p", { class: "hint" }, t("The shared server handles relevance and ontology extraction by channel. A source can submit to multiple channels.")), el("div", { style: "height:12px" }), sourceContainer)),
-      el("section", { class: "card form-card" }, titlebar(t("03 · Collection preferences"), [savePrefs]), el("div", { class: "form-body form-grid" }, field(t("Maximum pages per run"), maxUrls), field(t("Global page concurrency"), concurrency, t("Automatically max(6, configured profiles); domain limits apply across all profiles.")), field(t("Default per-domain concurrency"), domainDefault, t("Used for domains without an override; follows the DOMAIN_CONCURRENCY policy.")), field(t("Network timeout / seconds"), timeout), field(t("Concurrent submissions"), submitConcurrency), field(t("Pending submission limit"), submitBacklog, t("Pause new page captures while this many submissions are pending.")), el("p", { class: "hint full" }, t("Profiles start headless with parallel pages. Verification uses the same profile in a visible browser. Each source run lasts up to 3 hours; manual waits last up to 30 minutes.")),
+      el("section", { class: "card form-card" }, titlebar(t("03 · Collection preferences"), [savePrefs]), el("div", { class: "form-body form-grid" }, field(t("Maximum pages per run"), maxUrls), field(t("Global page concurrency"), concurrency, t("Automatically max(6, configured profiles); domain limits apply across all profiles.")), field(t("Default per-domain concurrency"), domainDefault, t("Used for domains without an override; follows the DOMAIN_CONCURRENCY policy.")), field(t("Network timeout / seconds"), timeout), field(t("Concurrent submissions"), submitConcurrency), field(t("Pending submission limit"), submitBacklog, t("Pause new page captures while this many submissions are pending.")), el("p", { class: "hint full" }, t("Each profile finishes its headless queue before processing its visible manual queue serially. Manual timeouts clear only that profile’s current manual queue.")),
         field(t("Per-domain concurrency overrides"), domainLimits, t("JSON object, e.g. {\"mp.weixin.qq.com\": 2, \"gov.cn\": 3}. Keys normalize to the main domain (www.gov.cn → gov.cn); maximum 100."), true),
         field(t("Excluded URL fragments"), forbidden, t("URL substring matching: use a domain or domain/path prefix (e.g. www.gov.cn/home). Matches are skipped; source start URLs are exempt."), true),
         field(t("Page cache TTL / seconds"), captureTtl, t("Default 21600 seconds (6 hours); 0 disables caching. TTL starts at the actual capture time.")),
@@ -590,7 +599,7 @@ async function notificationsPage(version) {
       el("span", { class: "event-dot" }),
       el("div", {}, el("div", { class: "event-message" }, e.kind.startsWith("source_schedule") ? i18n.join([t(e.message), e.details?.sourceId || ""]) : e.message),
         e.kind === "capture_failed" && e.details?.url ? el("div", { class: "event-meta" }, el("a", { href: safeUrl(e.details.url), target: "_blank", rel: "noopener noreferrer" }, e.details.url)) : null,
-        el("div", { class: "event-meta" }, e.run_id || e.kind)),
+        el("div", { class: "event-meta" }, e.details?.profile ? `${e.details.profile} · ${e.run_id || e.kind}` : e.run_id || e.kind)),
       el("time", {}, time(e.at))));
     list.replaceChildren(...entries);
     if (!values.length) list.append(empty(t("No notifications yet"), t("Start a collection task to follow progress and pending actions here.")));
@@ -599,13 +608,21 @@ async function notificationsPage(version) {
   async function loadPrompts() {
     try {
       const result = await api("runs"); if (version !== routeVersion) return;
-      const items = result.items.filter(r => ["waiting_for_user", "interrupted"].includes(r.state));
-      prompts.replaceChildren(...items.map(r => el("div", { class: "prompt-card" }, el("h3", {}, t("Action required")), el("p", {}, r.error || t("Check the browser task before continuing.")), el("small", {}, `${r.source?.id || r.id} · ${r.source?.profile || "default"}`), r.promptUrl ? el("p", { class: "hint" }, r.promptUrl) : null,
-        el("div", { class: "row" }, el("button", { class: "small", onclick: () => action(r, "resume") }, t("Done, continue")), el("button", { class: "small", onclick: () => action(r, "cancel") }, t("Cancel task"))))));
+      const items = pendingActions(result.items);
+      prompts.replaceChildren(...items.map(r => {
+        const queued = r.manualPage && r.state !== "waiting_for_user" && r.state !== "interrupted";
+        const controls = [];
+        if (!queued) controls.push(el("button", { class: "small", onclick: () => action(r, "resume") }, t("Done, continue")));
+        controls.push(el("button", { class: "small", onclick: () => action(r, "cancel") }, t(r.manualPage ? "Skip this item" : "Cancel task")));
+        return el("div", { class: "prompt-card" }, el("h3", {}, t(queued ? "Queued for verification" : "Action required")),
+          el("p", {}, queued ? t("This profile finishes automatic work before processing its manual queue in a visible browser.") : r.error || t("Check the browser task before continuing.")),
+          el("small", {}, `${r.source?.id || r.id} · ${r.source?.profile || "default"}`),
+          r.promptUrl ? el("p", { class: "hint" }, r.promptUrl) : null, el("div", { class: "row" }, controls));
+      }));
       if (!items.length) prompts.append(empty(t("No pending actions"), t("Tasks wait here when login or verification is needed.")));
     } catch (e) { toast(e.message); }
   }
-  async function action(r, a) { try { await api(`runs/${r.id}/${a}`, { method: "POST", body: JSON.stringify({ promptId: r.prompt }) }); await loadPrompts(); updatePendingBadge(); } catch (e) { toast(e.message); } }
+  async function action(r, a) { try { await api(`runs/${r.id}/${a}`, { method: "POST", body: JSON.stringify({ promptId: r.prompt || undefined, pageId: r.manualPage?.id }) }); await loadPrompts(); updatePendingBadge(); } catch (e) { toast(e.message); } }
   async function history() {
     try {
       let cursor = 0;
@@ -622,7 +639,7 @@ async function notificationsPage(version) {
   state.stream.onerror = () => { text(live, liveStatus = t("Reconnecting…")); render(); };
   state.stream.onmessage = event => {
     const e = JSON.parse(event.data); state.events.set(e.id, e); state.cursor = Math.max(state.cursor, e.id); render();
-    if (["prompt", "prompt_resolved", "run_cancelled"].includes(e.kind)) loadPrompts();
+    if (["prompt", "prompt_resolved", "manual_queued", "manual_finished", "manual_queue_expired", "run_cancelled", "run_finished", "run_failed"].includes(e.kind)) loadPrompts();
   };
 }
 
@@ -819,7 +836,7 @@ async function updatePendingBadge() {
   const badge = $("#unread"); if (!badge) return;
   try {
     const result = await api("runs");
-    const count = result.items.filter(r => ["waiting_for_user", "interrupted"].includes(r.state)).length;
+    const count = pendingActions(result.items).length;
     badge.textContent = count; badge.hidden = count === 0;
   } catch { badge.hidden = true; }
 }

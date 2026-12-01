@@ -90,7 +90,7 @@ class Daemon:
             raise ValueError("信源不存在")
         if not config.serverUrl:
             raise ValueError("请先配置共享服务地址")
-        if self.state.one("SELECT id FROM runs WHERE state IN ('pending','running','waiting_for_user','waiting_server','interrupted') AND json_extract(source,'$.id')=?", (source_id,)):
+        if self.state.one("SELECT id FROM runs WHERE state IN ('pending','running','waiting_for_user','waiting_manual','waiting_server','interrupted') AND json_extract(source,'$.id')=?", (source_id,)):
             raise ValueError("该信源已有尚未结束的任务")
         run_id = "run_" + secrets.token_hex(12)
         now = time.time()
@@ -108,10 +108,10 @@ class Daemon:
         if page:
             self.acquisition.prompt(page["id"], message, json.loads(page["browser"]))
 
-    def act(self, run_id, action, prompt_id=None):
+    def act(self, run_id, action, prompt_id=None, page_id=None):
         if not self.state.run(run_id):
             raise ValueError("任务不存在")
-        return self.acquisition.act(run_id, action, prompt_id)
+        return self.acquisition.act(run_id, action, prompt_id, page_id)
 
     def _expire_stale_prompts(self, config):
         self.acquisition.expire()
@@ -167,7 +167,7 @@ class Daemon:
                             continue
                         next_at = now + source.intervalMinutes * 60
                     conn.execute(f'UPDATE {table} SET next_at=? WHERE source_id=?', (next_at, source.id))
-                    active = conn.execute("SELECT 1 FROM runs WHERE state IN ('pending','running','waiting_for_user','waiting_server','interrupted') AND json_extract(source,'$.id')=?",
+                    active = conn.execute("SELECT 1 FROM runs WHERE state IN ('pending','running','waiting_for_user','waiting_manual','waiting_server','interrupted') AND json_extract(source,'$.id')=?",
                                           (source.id,)).fetchone()
                     run_id = ''
                     if not active:

@@ -94,12 +94,16 @@ Each active profile owns one browser instance with page-scoped leases and refs.
 New rounds start headless. Global page capacity is `max(6, distinct configured
 sources[].profile IDs)`, including profiles without a running source. The legacy
 `browserConcurrency` field reports this derived value and cannot override it.
-Domain limits apply across all profiles and can reduce actual concurrency. Verification restarts the
-same profile visibly in serial mode. After confirmation, capture the current page
-before returning to headless; repeated verification within ten minutes keeps the
-profile headed for the rest of its current round. Persisted fingerprint and
-session cookies are reused during clean restarts. Unknown interactions require
-explicit confirmation; losing a page never silently replays an uncertain action.
+Domain limits apply across all profiles and can reduce actual concurrency.
+Each profile has separate automatic and manual queues. Verification moves only
+the affected page into its manual FIFO; automatic work continues headless.
+After the profile's automatic pages and link-discovery responses have drained,
+the same profile reopens headed and processes manual items serially. Profiles
+remain independent and can run their respective phases concurrently. New
+automatic work waits for the next headless phase while that profile is headed.
+A profile directory is never shared by two live browser instances. Persisted
+fingerprint and session cookies survive clean restarts. Unknown interactions
+still require explicit confirmation before replay.
 
 Only verification gates or explicit manual workflow steps request human action.
 Unsupported tables/metadata fail their page with `CAPTURE_UNSUPPORTED`. Truncated
@@ -108,12 +112,15 @@ Neither code creates manual prompts or restarts a profile; remaining pages conti
 Old technical prompts can resume automatically to record their failure once no
 verification gate remains.
 
-Manual prompts expire after at most 30 minutes. Each source run expires three
-hours after creation in every nonterminal state. Deadlines survive restarts and
-resume. Expiry cancels local page/submission workers and ignores late results;
-material already accepted by the server is retained. Shared profiles close only
-when no active source still needs them. Legacy active runs are interrupted on
-first migration to the durable page queue and should be cancelled and restarted.
+Manual items start their at-most-30-minute clock on the first actual prompt;
+waiting in the manual FIFO consumes no manual timeout. An expired item clears
+only its profile's current manual batch and stops that headed browser. New
+manual requests may enter later. Automatic work retains its original three-hour
+deadline; deferred manual work has its own lifecycle. Manual expiry preserves
+other profiles, captured submissions and accepted server material. Deadlines
+survive restarts and resume. Shared profiles close only when no active source
+needs them. Legacy active runs are interrupted on first migration to the durable
+page queue and should be cancelled and restarted.
 
 The submission worker pool is independent and bounded by `submissionConcurrency`
 (default 4). `maxPendingSubmissions` (default 100) pauses new page admission during

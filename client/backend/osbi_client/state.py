@@ -90,10 +90,16 @@ class State(Database):
             columns = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
             if "deadline" not in columns:
                 conn.execute("ALTER TABLE runs ADD COLUMN deadline REAL NOT NULL DEFAULT 0")
+            if "automatic_expired" not in columns:
+                conn.execute("ALTER TABLE runs ADD COLUMN automatic_expired INTEGER NOT NULL DEFAULT 0")
             conn.execute("UPDATE runs SET deadline=created+10800 WHERE deadline=0")
             page_columns = {row[1] for row in conn.execute("PRAGMA table_info(acquisition_pages)")}
             if "generation" not in page_columns:
                 conn.execute("ALTER TABLE acquisition_pages ADD COLUMN generation INTEGER NOT NULL DEFAULT 0")
+            if "lane" not in page_columns:
+                conn.execute("ALTER TABLE acquisition_pages ADD COLUMN lane TEXT NOT NULL DEFAULT 'automatic'")
+                conn.execute("ALTER TABLE acquisition_pages ADD COLUMN manual_queued REAL NOT NULL DEFAULT 0")
+                conn.execute("UPDATE acquisition_pages SET lane='manual',manual_queued=CASE WHEN prompt_started>0 THEN prompt_started ELSE created END WHERE state='waiting_for_user' OR id IN (SELECT return_page FROM browser_profiles WHERE mode='headed')")
             if not had_page_queue:
                 for legacy in conn.execute("SELECT source,browser FROM runs WHERE state NOT IN ('succeeded','failed','cancelled')").fetchall():
                     source, browser = json.loads(legacy[0]), json.loads(legacy[1])
@@ -184,6 +190,8 @@ class State(Database):
             row["source"] = json.loads(row["source"])
             row["queue"] = json.loads(row["queue"])
             row["visited"] = json.loads(row["visited"])
+            row["manualQueue"] = self.rows(
+                "SELECT id,url,state,prompt,prompt_started,manual_queued,error FROM acquisition_pages WHERE run_id=? AND lane='manual' AND state NOT IN ('done','failed','cancelled') ORDER BY manual_queued,created,id", (run_id,))
             if row["prompt"]:
                 page = self.one("SELECT url FROM acquisition_pages WHERE run_id=? AND prompt=?", (run_id, row["prompt"]))
                 row["promptUrl"] = page["url"] if page else row["source"]["url"]

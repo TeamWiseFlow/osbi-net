@@ -102,14 +102,22 @@ notification and allow other pages to continue. They never request human
 verification or restart a profile. Reserve manual prompts for real login or
 verification gates and explicit workflow steps. Affected pages are not submitted.
 
-Every source execution has an immutable three-hour deadline from creation,
-including queue/retry/manual/submission waits. Expiry stops local work in every
-nonterminal state; restarting or resuming does not reset the deadline. Accepted
-server material remains available. On verification, only the affected profile
-restarts, retaining its directory, fingerprint and session cookies. Capture the
-confirmed page before returning to headless. Repeated verification within ten
-minutes keeps that profile visibly serial until its current sources finish.
-A new source never resets another source's active profile mode. Active legacy
+Each profile owns a headless automatic queue and a separate manual FIFO.
+Defer verification pages and explicit manual workflows without stopping the
+profile's other automatic pages or captured submissions. After automatic pages
+and link-discovery responses drain, switch the same profile to a visible browser
+and process manual items one at a time. Keep that profile headed until its FIFO
+finishes; other profiles continue independently. New automatic work waits for
+the next headless phase. Do not open a second instance of the same profile.
+
+Normal source work retains its original three-hour deadline. Deferred manual
+work is independent. Its at-most-30-minute clock starts on the first actual
+prompt, never while queued; heartbeats and resume do not renew it. A manual
+expiry retires only that profile's current manual batch and stops its headed
+browser, preserving automatic work, submissions and other profiles. Later
+manual requests can enter a fresh batch. Use pageId/promptId to target one
+manual item; cancelling a source without those IDs still cancels its entire run.
+Unknown interactions require explicit confirmation before replay. Active legacy
 runs are interrupted on first page-queue upgrade; cancel and restart them.
 
 

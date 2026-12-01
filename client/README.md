@@ -127,15 +127,20 @@ profiles and may reduce actual concurrency; assigning more profiles does not byp
 a domain limit. Reuse a profile for sources that should share login/verification
 state. Separate profiles have separate browser identities and cookies.
 
-When a page needs verification, the client pauses new work for its profile,
-closes that instance, and reopens the same profile visibly with one active page.
-Unfinished URL captures return to the queue; completed material stays saved.
-Confirm **Done, continue** after verifying. The client captures the current page
-before restarting headless parallel work. Another verification within 10 minutes
-keeps this profile visible and serial for the rest of the current round. Other
-profiles continue normally. A new round resets to headless after the profile's
-previous sources have finished; starting a source never resets another source's
-active verification. Visible mode needs a graphical session (or a virtual desktop).
+Each profile has an automatic queue and a separate manual FIFO. Automatic pages
+run headless in parallel. A page needing login, verification or an explicit
+manual workflow step moves to that profile's manual queue without stopping
+other automatic pages or submissions. Manual queue entries are visible in
+**Notifications**, but their manual timers have not started.
+
+After that profile's automatic queue and selection responses that may discover
+more URLs have drained, the client closes its headless instance and reopens the
+same profile visibly. Manual items run one at a time in FIFO order; the profile
+stays headed until its manual queue finishes. Other profiles continue their own
+headless or headed phases in parallel. New automatic work arriving during a
+headed phase waits for the next headless phase. A single persistent profile is
+never opened simultaneously in both modes. Visible mode needs a graphical
+session (or a virtual desktop).
 
 Only login/verification gates and explicit manual workflow steps request human
 action. Tables with consistent merged cells are supported, including categories
@@ -157,12 +162,19 @@ continued; it is never automatically replayed. On the first upgrade to page-base
 acquisition, active legacy runs are interrupted: cancel them and start the source
 again. Saved materials, completed submissions and profile files remain available.
 
-Each source execution has a fixed **3-hour** deadline from creation, including
-queueing, retries, manual waits and waiting for submission. Each manual prompt
-waits at most **30 minutes**, independently of page-cache TTL. Heartbeats, resume
-and backend restarts do not extend either deadline. Expiry cancels the source's
-pending/in-flight local work and releases its pages without closing a browser
-still used by another source. Already accepted server material is retained.
+Normal source work retains its **3-hour** deadline from creation. Deferred
+manual work has an independent clock: a manual item gets at most **30 minutes**
+from its first actual prompt, not from entry into the FIFO. Heartbeats, resume
+and backend restarts do not renew that clock. Automatic expiry preserves the
+separate manual queue; manual expiry does not cancel captured submissions.
+
+If a manual item times out, the current item and every item then waiting in
+**that profile's** manual queue are marked cancelled and its visible browser is
+stopped. Other profiles, automatic work and captured material keep their own
+lifecycles. Later verification requests may enter a new manual batch normally.
+Completed results and material already accepted by the server remain available.
+**Skip this item** removes one manual entry; cancelling a source from its run
+controls still cancels that source's entire execution.
 
 Submission runs independently of page capture: `submissionConcurrency` is 1–32
 (default 4). `maxPendingSubmissions` is 1–2000 (default 100); reaching it pauses new

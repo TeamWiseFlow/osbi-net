@@ -212,8 +212,8 @@ class ClientConfig(StrictModel):
 
     # Headless CAPTURE_PARTIAL gets a grace period before recording failure.
     partialCaptureGraceSeconds: int = Field(default=300, ge=0, le=3600)
-    # A human prompt (login/verification/manual step) expires independently of
-    # the page cache TTL; the default and maximum are 30 minutes.
+    # A manual item starts its independent timeout at the first actual prompt.
+    # Queued items consume no time; expiry clears the current profile batch.
     humanPromptTimeoutSeconds: int = Field(default=1800, ge=60, le=1800)
 
     @field_validator("humanPromptTimeoutSeconds", mode="before")

@@ -17,7 +17,6 @@ from .material_urls import forbidden_url
 from .models import ClientConfig, Source
 
 RUN_TIMEOUT_SECONDS = 3 * 3600
-REPEAT_VERIFICATION_SECONDS = 10 * 60
 TERMINAL = {"succeeded", "failed", "cancelled"}
 PAGE_TERMINAL = {"done", "failed", "cancelled"}
 
@@ -55,10 +54,25 @@ class Acquisition:
         row = self.state.one("SELECT * FROM runs WHERE id=?", (run_id,))
         if not row or row["state"] in TERMINAL:
             return False
-        if time.time() >= (row["deadline"] or row["created"] + RUN_TIMEOUT_SECONDS):
-            self.cancel(run_id, "信源本次执行已达到 3 小时上限")
-            return False
+        if not row["automatic_expired"] and time.time() >= (row["deadline"] or row["created"] + RUN_TIMEOUT_SECONDS):
+            self.expire_automatic(run_id)
+            return self.state.one("SELECT state FROM runs WHERE id=?", (run_id,))["state"] not in TERMINAL
         return True
+
+    def expire_automatic(self, run_id):
+        """Preserve independent manual work and already captured submissions."""
+        if not self.state.one("SELECT 1 FROM acquisition_pages WHERE run_id=? AND lane='manual'", (run_id,)):
+            self.cancel(run_id, "信源本次执行已达到 3 小时上限")
+            return
+        self.state.execute("UPDATE runs SET automatic_expired=1 WHERE id=?", (run_id,))
+        pages = self.state.rows("SELECT id FROM acquisition_pages WHERE run_id=? AND lane='automatic' AND state NOT IN ('done','failed','cancelled')", (run_id,))
+        self.state.execute("UPDATE acquisition_pages SET state='cancelled',prompt='',error='正常采集已达到 3 小时上限' WHERE run_id=? AND lane='automatic' AND state NOT IN ('done','failed','cancelled')", (run_id,))
+        for page in pages:
+            task = self.daemon.running.get(page["id"])
+            if task and (not self._in_loop() or task is not asyncio.current_task()):
+                task.cancel()
+        self.state.event("automatic_expired", "正常采集已达到 3 小时上限，人工队列和已采集材料的提交保留", run_id=run_id, level="warning")
+        self.refresh(run_id)
 
     def scope(self, page_id, browser):
         factory = getattr(self.daemon.browser, "page_scope", None)
@@ -75,12 +89,10 @@ class Acquisition:
     def seed(self, row):
         browser = json.loads(row["browser"])
         source = Source.model_validate(json.loads(row["source"]))
+        if row["automatic_expired"]:
+            return
         if not browser.get("pageQueueReady"):
-            others = self.state.one("SELECT 1 FROM runs WHERE id!=? AND state NOT IN ('succeeded','failed','cancelled') AND json_extract(source,'$.profile')=? AND json_extract(browser,'$.pageQueueReady')=1",
-                                    (row["id"], source.profile))
             self.profile(source.profile)
-            if not others:
-                self.state.execute("UPDATE browser_profiles SET mode='headless',sticky=0,verified=0,return_page='' WHERE profile=?", (source.profile,))
             browser["pageQueueReady"] = True
             self.state.execute("UPDATE runs SET browser=?,deadline=CASE WHEN deadline=0 THEN created+? ELSE deadline END WHERE id=?",
                                (encode(browser), RUN_TIMEOUT_SECONDS, row["id"]))
@@ -137,15 +149,17 @@ class Acquisition:
             error = next(page["error"] for page in pages if page["state"] == "interrupted")
         elif states["running"]:
             state = "running"
-        elif states["pending"]:
+        elif any(page["state"] == "pending" and page["lane"] == "automatic" for page in pages):
             state = "pending"
         elif outstanding:
             state = "waiting_server"
+        elif any(page["lane"] == "manual" and page["state"] == "pending" for page in pages):
+            state = "waiting_manual"
         else:
-            failed = states["failed"] or self.state.one("SELECT 1 FROM outbox WHERE run_id=? AND state='failed'", (run_id,))
+            failed = states["failed"] or any(page["state"] == "cancelled" and page["error"] for page in pages) or self.state.one("SELECT 1 FROM outbox WHERE run_id=? AND state='failed'", (run_id,))
             state = "failed" if failed else "succeeded"
             if failed:
-                error = next((p["error"] for p in pages if p["state"] == "failed"), "共享服务处理失败")
+                error = next((p["error"] for p in pages if p["state"] in {"failed", "cancelled"} and p["error"]), "共享服务处理失败")
         self.state.execute("UPDATE runs SET state=?,prompt=?,error=?,updated=? WHERE id=? AND state NOT IN ('succeeded','failed','cancelled')",
                            (state, prompt["prompt"] if prompt else "", error, time.time(), run_id))
         if state in TERMINAL:
@@ -180,14 +194,111 @@ class Acquisition:
         except RuntimeError:
             return False
 
+    def profile_pages(self, profile):
+        return self.state.rows("SELECT p.* FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE json_extract(r.source,'$.profile')=? AND r.state NOT IN ('succeeded','failed','cancelled') AND p.state NOT IN ('done','failed','cancelled') ORDER BY p.manual_queued,p.created,p.id", (profile,))
+
+    def automatic_busy(self, profile):
+        if any(page["lane"] == "automatic" and page["state"] in {"pending", "running"} for page in self.profile_pages(profile)):
+            return True
+        # A selection response can discover more automatic URLs. Drain it first.
+        return bool(self.state.one("SELECT 1 FROM outbox o JOIN runs r ON r.id=o.run_id WHERE json_extract(r.source,'$.profile')=? AND r.automatic_expired=0 AND r.state NOT IN ('succeeded','failed','cancelled') AND o.state NOT IN ('done','failed','cancelled') AND o.links_applied=0", (profile,)))
+
+    def worker_busy(self, profile):
+        for page_id, task in self.daemon.running.items():
+            if task.done():
+                continue
+            owner = self.state.one("SELECT r.source FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE p.id=?", (page_id,))
+            if owner and json.loads(owner["source"])["profile"] == profile:
+                return True
+        return False
+
+    def clear_manual(self, profile, reason="人工等待超时，该 Profile 当前人工队列已作废"):
+        # No await between taking the queue snapshot and retiring every item.
+        pages = [page for page in self.profile_pages(profile) if page["lane"] == "manual"]
+        stopping = bool(pages) and self.profile(profile)["mode"] == "headed"
+        with self.state.transaction() as conn:
+            for page in pages:
+                conn.execute("UPDATE acquisition_pages SET state='cancelled',prompt='',error=?,updated=? WHERE id=?", (reason, time.time(), page["id"]))
+            if stopping:
+                conn.execute("UPDATE browser_profiles SET mode='manual_stopping',generation=generation+1,return_page='',sticky=0,updated=0 WHERE profile=?", (profile,))
+        if stopping and self._in_loop() and profile not in self.switching:
+            self.switching.add(profile)
+            self.spawn(self.stop_manual_profile(profile))
+        for page in pages:
+            task = self.daemon.running.get(page["id"])
+            if task:
+                task.cancel()
+            probe = self.probes.get(page["id"])
+            if probe:
+                probe.cancel()
+        for run_id in {page["run_id"] for page in pages}:
+            self.refresh(run_id)
+        self.state.event("manual_queue_expired", reason, level="warning", details={"profile": profile, "pageIds": [page["id"] for page in pages]})
+
+    async def stop_manual_profile(self, profile):
+        try:
+            async with self.locks[profile]:
+                await self.daemon.browser.command(profile, "profile.stop")
+                self.state.execute("UPDATE browser_profiles SET mode='headless',updated=? WHERE profile=? AND mode='manual_stopping'", (time.time(), profile))
+                self.state.execute("UPDATE acquisition_pages SET browser='{}' WHERE lane='manual' AND state='cancelled' AND run_id IN (SELECT id FROM runs WHERE json_extract(source,'$.profile')=?)", (profile,))
+        except BrowserError:
+            self.state.execute("UPDATE browser_profiles SET updated=? WHERE profile=?", (time.time(), profile))
+            self.state.event("browser_control_error", "人工队列已作废，关闭该 Profile 失败，稍后重试", level="warning", details={"profile": profile})
+        finally:
+            self.switching.discard(profile)
+
     def expire(self):
         now = time.time()
-        for row in self.state.rows("SELECT id FROM runs WHERE state NOT IN ('succeeded','failed','cancelled') AND (CASE WHEN deadline=0 THEN created+? ELSE deadline END)<=?", (RUN_TIMEOUT_SECONDS, now)):
-            self.cancel(row["id"], "信源本次执行已达到 3 小时上限")
-        for page in self.state.rows("SELECT * FROM acquisition_pages WHERE state='waiting_for_user'"):
-            config = ClientConfig.model_validate(json.loads(self.state.one("SELECT config FROM runs WHERE id=?", (page["run_id"],))["config"]))
-            if now >= page["prompt_started"] + config.humanPromptTimeoutSeconds:
-                self.cancel(page["run_id"], "人工等待超时，任务已终止")
+        expired_profiles = set()
+        for page in self.state.rows("SELECT p.*,r.config,r.source FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE p.lane='manual' AND p.prompt_started>0 AND p.state NOT IN ('done','failed','cancelled') AND r.state NOT IN ('succeeded','failed','cancelled')"):
+            config = ClientConfig.model_validate(json.loads(page["config"]))
+            profile = json.loads(page["source"])["profile"]
+            if profile not in expired_profiles and now >= page["prompt_started"] + config.humanPromptTimeoutSeconds:
+                expired_profiles.add(profile)
+                self.clear_manual(profile)
+        for row in self.state.rows("SELECT id FROM runs WHERE automatic_expired=0 AND state NOT IN ('succeeded','failed','cancelled') AND (CASE WHEN deadline=0 THEN created+? ELSE deadline END)<=?", (RUN_TIMEOUT_SECONDS, now)):
+            self.expire_automatic(row["id"])
+
+    def advance_profiles(self):
+        for mode in self.state.rows("SELECT * FROM browser_profiles"):
+            profile = mode["profile"]
+            if profile in self.switching:
+                continue
+            if mode["mode"] == "manual_stopping":
+                if time.time() >= mode["updated"] + 5:
+                    self.switching.add(profile)
+                    self.spawn(self.stop_manual_profile(profile))
+                continue
+            if self.worker_busy(profile):
+                continue
+            pages = self.profile_pages(profile)
+            manual = [page for page in pages if page["lane"] == "manual"]
+            if mode["mode"] == "headless" and manual and not self.automatic_busy(profile):
+                if manual[0]["state"] == "pending":
+                    self.switching.add(profile)
+                    self.spawn(self.switch(profile, manual[0]["id"], headed=True))
+            elif mode["mode"] == "headed" and not manual:
+                self.switching.add(profile)
+                self.spawn(self.switch(profile, "", headed=False))
+
+    def candidates(self):
+        choices = defaultdict(deque)
+        occupied = set()
+        for mode in self.state.rows("SELECT * FROM browser_profiles ORDER BY profile"):
+            profile = mode["profile"]
+            pages = self.profile_pages(profile)
+            if mode["mode"] == "headed":
+                manual = [page for page in pages if page["lane"] == "manual"]
+                if not manual:
+                    continue
+                first = next((page for page in manual if page["id"] == mode["return_page"]), manual[0])
+                if first["state"] == "pending":
+                    choices[profile].append(first)
+                elif first["state"] in {"waiting_for_user", "interrupted"}:
+                    occupied.add(profile)
+            elif mode["mode"] == "headless":
+                choices[profile].extend(sorted((page for page in pages if page["lane"] == "automatic" and page["state"] == "pending"), key=lambda page: (-page["priority"], page["updated"], page["created"])))
+        return choices, occupied
 
     def schedule(self, config):
         self.expire()
@@ -195,6 +306,7 @@ class Acquisition:
         runs = self.state.rows("SELECT * FROM runs WHERE state NOT IN ('succeeded','failed','cancelled') AND (state!='interrupted' OR EXISTS(SELECT 1 FROM acquisition_pages p WHERE p.run_id=runs.id)) ORDER BY created")
         for run in runs:
             self.seed(run)
+        self.advance_profiles()
         backlog = self.state.one("SELECT count(*) n FROM outbox WHERE state NOT IN ('done','failed','cancelled')")["n"]
         if backlog >= config.maxPendingSubmissions:
             return
@@ -202,35 +314,25 @@ class Acquisition:
         active = self.state.rows("SELECT p.*,r.source FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE p.state='running' AND r.state NOT IN ('succeeded','failed','cancelled')")
         active_profiles = Counter(json.loads(p["source"])["profile"] for p in active)
         active_domains = Counter(base_domain(p["url"]) for p in active)
-        waiting = self.state.rows("SELECT p.*,r.source FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE p.state IN ('waiting_for_user','interrupted')")
-        occupied = {}
-        for page in waiting:
-            profile = json.loads(page["source"])["profile"]
-            if page["state"] == "waiting_for_user" or (json.loads(page["browser"]).get("lease") and self.profile(profile)["mode"] == "headed"):
-                occupied[profile] = page["id"]
-        candidates = defaultdict(deque)
-        for page in self.state.rows("SELECT p.*,r.source FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE p.state='pending' AND r.state NOT IN ('succeeded','failed','cancelled') ORDER BY p.priority DESC,p.updated,p.created"):
-            candidates[json.loads(page["source"])["profile"]].append(page)
+        candidates, occupied = self.candidates()
         order = deque(sorted(candidates))
         if self.last_profile in order:
             order.rotate(-order.index(self.last_profile)-1)
-        admitted = len(self.daemon.running)
+        admitted = len(self.daemon.running) + len(occupied)
         while order and admitted < capacity:
             profile = order.popleft()
             if profile in self.switching or profile in occupied:
                 continue
             mode = self.profile(profile)
-            if mode["mode"] == "headed" and active_profiles[profile]:
+            if mode["mode"] == "headed" and (active_profiles[profile] or self.worker_busy(profile)):
                 continue
             selected = None
             for page in candidates[profile]:
-                if page["id"] in self.daemon.running:
-                    continue
-                if page["id"] in self.probes and not self.probes[page["id"]].done():
+                if page["id"] in self.daemon.running or (page["id"] in self.probes and not self.probes[page["id"]].done()):
                     continue
                 browser = json.loads(page["browser"])
                 domain = base_domain(page["url"])
-                resuming = browser.get("pageReady") or mode["mode"] == "headed" and page["priority"] > 0
+                resuming = browser.get("pageReady") or page["lane"] == "manual"
                 cooldown = self.state.one("SELECT next_at FROM domain_cooldowns WHERE domain=?", (domain,))
                 not_before = browser.get("retryNotBefore", 0)
                 if not resuming:
@@ -242,6 +344,8 @@ class Acquisition:
             if selected is None:
                 continue
             candidates[profile].remove(selected)
+            if selected["lane"] == "manual":
+                self.state.execute("UPDATE browser_profiles SET return_page=? WHERE profile=?", (selected["id"], profile))
             self.state.execute("UPDATE acquisition_pages SET state='running',updated=?,generation=? WHERE id=? AND state='pending'", (time.time(), mode['generation'], selected["id"]))
             self.daemon.running[selected["id"]] = asyncio.create_task(self.process(selected["id"]))
             self.last_profile = profile
@@ -256,10 +360,20 @@ class Acquisition:
     async def acquire_next(self, run_id):
         if not self.active(run_id):
             return
-        self.seed(self.state.one("SELECT * FROM runs WHERE id=?", (run_id,)))
-        page = self.state.one("SELECT id FROM acquisition_pages WHERE run_id=? AND state='pending' ORDER BY priority DESC,created LIMIT 1", (run_id,))
+        run = self.state.one("SELECT * FROM runs WHERE id=?", (run_id,))
+        self.seed(run)
+        profile = json.loads(run["source"])["profile"]
+        pages = self.profile_pages(profile)
+        mode = self.profile(profile)
+        manual = [page for page in pages if page["lane"] == "manual"]
+        if mode["mode"] == "headless" and manual and not self.automatic_busy(profile) and not self.worker_busy(profile):
+            await self.switch(profile, manual[0]["id"], headed=True)
+        choices, _ = self.candidates()
+        page = next((page for page in choices[profile] if page["run_id"] == run_id), None)
         if page:
             self.state.execute("UPDATE acquisition_pages SET state='running' WHERE id=?", (page["id"],))
+            if page["lane"] == "manual":
+                self.state.execute("UPDATE browser_profiles SET return_page=? WHERE profile=?", (page["id"], profile))
             await self.process(page["id"])
         else:
             self.refresh(run_id)
@@ -309,7 +423,7 @@ class Acquisition:
                 return
             config.headless = self.profile(profile)["mode"] == "headless"
             if config.headless and page["url"] == source.url and any(step.action == "wait_for_user" for step in source.steps):
-                await self.switch(profile, page_id, headed=True)
+                await self.defer_manual(page_id, "信源包含人工操作，已加入该 Profile 的人工队列", browser)
                 return
             with self.scope(page_id, browser):
                 parent_browser = json.loads(run["browser"])
@@ -319,26 +433,29 @@ class Acquisition:
                 if not parent_browser.get("forceRefresh") and not browser.get("pageReady") and page["step"] == 0:
                     material = self.daemon.cache.capture_get(page["url"], cache_scope, config.captureCache)
                 if material is None:
+                    if browser.get("replayConfirmation") and not browser.get("confirmed"):
+                        await self.capture_confirmation(page, source, config, browser)
+                        return
                     material = await self.capture(page, source, config, browser, parent_browser)
                     if material is None:
                         return
-                    if not self.active(run_id) or epoch != self.profile(profile)["generation"]:
+                    if not self.page_active(page_id, run_id, epoch):
                         return
                     self.daemon.cache.capture_put(page["url"], cache_scope, material, config.captureCache)
                     self.state.execute("UPDATE domain_cooldowns SET strikes=0 WHERE domain=?", (base_domain(page["url"]),))
                 else:
                     self.state.event("capture_cached", "复用本地页面缓存，跳过浏览器抓取", run_id=run_id)
-                if not self.active(run_id) or epoch != self.profile(profile)["generation"]:
+                if not self.page_active(page_id, run_id, epoch):
                     return
                 fresh = self.state.one("SELECT * FROM runs WHERE id=?", (run_id,))
                 await self.daemon._submit_material(run_id, source, config, page["url"], material,
                                                    json.loads(fresh["queue"]), json.loads(fresh["visited"]), json.loads(fresh["browser"]))
-                self.state.execute("UPDATE acquisition_pages SET state='done',prompt='',error='' WHERE id=?", (page_id,))
+                self.state.execute("UPDATE acquisition_pages SET state='done',prompt='',error='' WHERE id=? AND state='running'", (page_id,))
             await self.finish_verification(profile, page_id)
         except asyncio.CancelledError:
             raise
         except BrowserError as error:
-            if not self.active(run_id) or epoch != self.profile(profile)["generation"]:
+            if not self.page_active(page_id, run_id, epoch):
                 return
             if error.code in {"CAPTURE_PARTIAL", "CAPTURE_UNSUPPORTED"}:
                 self.state.execute("UPDATE acquisition_pages SET state='failed',error=? WHERE id=?", (str(error), page_id))
@@ -349,15 +466,11 @@ class Acquisition:
             elif error.code == "OUTCOME_UNKNOWN":
                 self.state.execute("UPDATE acquisition_pages SET state='interrupted',error='交互结果未知，请检查后确认继续',browser=? WHERE id=?", (encode(browser), page_id))
             elif error.code == "VERIFICATION_REQUIRED":
-                domain = base_domain(page["url"])
-                if domain != WECHAT_DOMAIN and (config.headless or browser.pop("confirmed", False)):
-                    old = self.state.one("SELECT strikes FROM domain_cooldowns WHERE domain=?", (domain,))
-                    strikes = old["strikes"] + 1 if old else 1
-                    self.state.execute("INSERT INTO domain_cooldowns VALUES (?,?,?) ON CONFLICT(domain) DO UPDATE SET next_at=excluded.next_at,strikes=excluded.strikes", (domain, time.time()+60, strikes))
                 if config.headless:
-                    await self.switch(profile, page_id, headed=True)
+                    await self.defer_manual(page_id, str(error), browser)
                 else:
-                    self.prompt(page_id, str(error), browser)
+                    message = "请完成验证，并确认可以重新执行结果未知的信源交互步骤后继续" if browser.get("replayConfirmation") else str(error)
+                    self.prompt(page_id, message, browser)
             elif error.code in {"STALE_GENERATION", "RUNTIME_UPGRADE_REQUIRED"}:
                 self.state.execute("UPDATE acquisition_pages SET state='interrupted',browser='{}',step=0,error=? WHERE id=?", (str(error) + "；页面已失效，确认可以重新执行信源步骤后继续", page_id))
             else:
@@ -371,7 +484,7 @@ class Acquisition:
                     self.state.execute("UPDATE acquisition_pages SET state='failed',error=? WHERE id=?", (str(error), page_id))
                     self.drop_url(run_id, page["url"])
         except Exception as error:
-            if self.active(run_id):
+            if self.page_active(page_id, run_id, epoch):
                 self.state.execute("UPDATE acquisition_pages SET state='failed',error=? WHERE id=?", (f"页面采集失败：{type(error).__name__}", page_id))
                 self.drop_url(run_id, page["url"])
         finally:
@@ -383,13 +496,36 @@ class Acquisition:
                 self.seed(self.state.one("SELECT * FROM runs WHERE id=?", (run_id,)))
                 self.refresh(run_id)
 
+    def page_active(self, page_id, run_id, epoch):
+        if not self.active(run_id):
+            return False
+        run = self.state.one("SELECT source FROM runs WHERE id=?", (run_id,))
+        profile = json.loads(run["source"])["profile"]
+        page = self.state.one("SELECT state FROM acquisition_pages WHERE id=?", (page_id,))
+        return epoch == self.profile(profile)["generation"] and page["state"] == "running"
+
+    async def defer_manual(self, page_id, message, browser):
+        page = self.state.one("SELECT * FROM acquisition_pages WHERE id=?", (page_id,))
+        profile = json.loads(self.state.one("SELECT source FROM runs WHERE id=?", (page["run_id"],))["source"])["profile"]
+        browser["replayConfirmation"] = browser.get("pendingStep", -1) >= 0
+        self.state.execute("UPDATE acquisition_pages SET lane='manual',state='pending',manual_queued=CASE WHEN manual_queued=0 THEN ? ELSE manual_queued END,prompt='',prompt_started=0,step=0,error=?,browser=?,updated=? WHERE id=? AND state='running'",
+                           (time.time(), message, encode(browser), time.time(), page_id))
+        await self.dispose(self.state.one("SELECT * FROM acquisition_pages WHERE id=?", (page_id,)), profile)
+        self.state.event("manual_queued", "内容已加入该 Profile 的人工队列，正常采集继续", run_id=page["run_id"], details={"profile": profile, "pageId": page_id, "url": page["url"]})
+
+    async def capture_confirmation(self, page, source, config, browser):
+        # Recreate the visible page without replaying an uncertain interaction.
+        simple = source.model_copy(update={"steps": []})
+        browser["manualStep"] = True
+        await self.capture(page, simple, config, browser, {})
+        self.prompt(page["id"], "交互结果未知；确认可以重新执行信源步骤后继续", browser)
+
     async def finish_verification(self, profile, page_id):
-        # A technical extraction failure also proves the verification gate cleared.
         mode = self.profile(profile)
         if mode["mode"] == "headed" and mode["return_page"] == page_id:
+            # Keep the profile headed until its entire manual FIFO is drained.
             self.state.execute("UPDATE browser_profiles SET verified=?,return_page='' WHERE profile=?", (time.time(), profile))
-            if not mode["sticky"]:
-                await self.switch(profile, page_id, headed=False)
+            self.state.event("manual_finished", "人工项已处理，继续该 Profile 的人工队列", details={"profile": profile, "pageId": page_id})
 
     async def retire_legacy(self, session):
         # Older resident daemons understand session leases but not page leases.
@@ -471,21 +607,50 @@ class Acquisition:
 
     def prompt(self, page_id, message, browser):
         page = self.state.one("SELECT * FROM acquisition_pages WHERE id=?", (page_id,))
+        if not page or not self.active(page["run_id"]):
+            return
+        profile = json.loads(self.state.one("SELECT source FROM runs WHERE id=?", (page["run_id"],))["source"])["profile"]
+        epoch = browser.get("epoch", page["generation"])
+        if epoch != self.profile(profile)["generation"]:
+            return
         browser["humanCheckAt"] = time.time()
-        self.state.execute("UPDATE acquisition_pages SET state='waiting_for_user',prompt=?,prompt_started=CASE WHEN prompt_started=0 THEN ? ELSE prompt_started END,error=?,browser=?,updated=? WHERE id=?",
-                           ("prompt_" + secrets.token_hex(12), time.time(), message, encode(browser), time.time(), page_id))
+        changed = self.state.execute("UPDATE acquisition_pages SET lane='manual',manual_queued=CASE WHEN manual_queued=0 THEN ? ELSE manual_queued END,state='waiting_for_user',prompt=?,prompt_started=CASE WHEN prompt_started=0 THEN ? ELSE prompt_started END,error=?,browser=?,updated=? WHERE id=? AND state NOT IN ('done','failed','cancelled') AND generation=?",
+                                     (time.time(), "prompt_" + secrets.token_hex(12), time.time(), message, encode(browser), time.time(), page_id, epoch))
+        if changed.rowcount != 1:
+            return
         self.state.event("prompt", message, run_id=page["run_id"], level="warning", details={"pageId": page_id, "url": page["url"]})
         self.refresh(page["run_id"])
 
-    def act(self, run_id, action, prompt_id=None):
+    def act(self, run_id, action, prompt_id=None, page_id=None):
+        if page_id is not None and (not isinstance(page_id, str) or not page_id):
+            raise ValueError("人工项 ID 必须为非空字符串")
+        if prompt_id is not None and not isinstance(prompt_id, str):
+            raise ValueError("人工提示 ID 必须为字符串")
+        prompt_id = prompt_id or None
         if not self.active(run_id):
             return self.state.run(run_id)
         if action == "cancel":
-            self.cancel(run_id)
+            if prompt_id or page_id:
+                page = self.state.one("SELECT * FROM acquisition_pages WHERE run_id=? AND lane='manual' AND state NOT IN ('done','failed','cancelled') AND (? IS NULL OR id=?) AND (? IS NULL OR prompt=?)", (run_id, page_id, page_id, prompt_id, prompt_id))
+                if not page:
+                    raise ValueError("人工提示已失效或任务当前不能继续")
+                self.state.execute("UPDATE acquisition_pages SET state='cancelled',prompt='',error='人工项已跳过',updated=? WHERE id=?", (time.time(), page["id"]))
+                probe = self.probes.get(page["id"])
+                if probe:
+                    probe.cancel()
+                task = self.daemon.running.get(page["id"])
+                if task:
+                    task.cancel()
+                self.state.event("prompt_resolved", "人工项已跳过，队列继续", run_id=run_id)
+                self.refresh(run_id)
+            else:
+                self.cancel(run_id)
             return self.state.run(run_id)
         if action != "resume":
             raise ValueError("不支持的操作")
-        if prompt_id:
+        if page_id:
+            page = self.state.one("SELECT * FROM acquisition_pages WHERE run_id=? AND id=? AND lane='manual' AND state IN ('waiting_for_user','interrupted') AND (? IS NULL OR prompt=?)", (run_id, page_id, prompt_id, prompt_id))
+        elif prompt_id:
             page = self.state.one("SELECT * FROM acquisition_pages WHERE run_id=? AND state='waiting_for_user' AND prompt=?", (run_id, prompt_id))
         else:
             page = self.state.one("SELECT * FROM acquisition_pages WHERE run_id=? AND state='interrupted' ORDER BY created LIMIT 1", (run_id,))
@@ -496,6 +661,7 @@ class Acquisition:
             raise ValueError("人工提示已失效或任务当前不能继续")
         browser = json.loads(page["browser"])
         browser.pop("manualStep", None)
+        browser.pop("replayConfirmation", None)
         browser["confirmed"] = True
         step = page["step"]
         if "pendingStep" in browser:
@@ -536,6 +702,8 @@ class Acquisition:
                 await asyncio.gather(*tasks, return_exceptions=True)
                 if not any(self.active(sibling["run_id"]) for sibling in siblings):
                     await self.daemon.browser.command(profile, "profile.stop")
+                    self.state.execute("UPDATE browser_profiles SET mode='headless',sticky=0,return_page='',generation=generation+1,updated=? WHERE profile=?", (time.time(), profile))
+                    self.retired.add(profile)
                     return
                 restart = getattr(self.daemon.browser, "restart_profile", None)
                 if restart:
@@ -545,8 +713,10 @@ class Acquisition:
                     await self.daemon.browser.command(profile, "start", {"headless": not headed}, headed=headed)
                 if not any(self.active(sibling["run_id"]) for sibling in siblings):
                     await self.daemon.browser.command(profile, "profile.stop")
+                    self.state.execute("UPDATE browser_profiles SET mode='headless',sticky=0,return_page='',generation=generation+1,updated=? WHERE profile=?", (time.time(), profile))
+                    self.retired.add(profile)
                     return
-                sticky = bool(mode["sticky"] or (headed and mode["verified"] and time.time()-mode["verified"] < REPEAT_VERIFICATION_SECONDS))
+                sticky = False
                 self.state.execute("UPDATE browser_profiles SET mode=?,generation=generation+1,sticky=?,return_page=?,updated=? WHERE profile=?",
                                    ("headed" if headed else "headless", int(sticky), page_id if headed else "", time.time(), profile))
                 for sibling in siblings:
@@ -554,8 +724,9 @@ class Acquisition:
                         continue
                     old = json.loads(sibling["browser"])
                     interrupted = sibling["state"] == "interrupted" or uncertain and sibling["id"] == page_id or old.get("pendingStep", -1) >= 0
-                    self.state.execute("UPDATE acquisition_pages SET state=?,step=0,browser='{}',prompt='',error=?,priority=?,updated=?,generation=? WHERE id=? AND state NOT IN ('done','failed','cancelled')",
-                                       ("interrupted" if interrupted else "pending", "交互结果未知；确认可以重新执行信源步骤后继续" if interrupted else "", 2 if sibling["id"] == page_id else 0, time.time(), mode["generation"]+1, sibling["id"]))
+                    retained = {"replayConfirmation": True} if old.get("replayConfirmation") else {}
+                    self.state.execute("UPDATE acquisition_pages SET state=?,step=0,browser=?,prompt='',error=?,priority=?,updated=?,generation=? WHERE id=? AND state NOT IN ('done','failed','cancelled')",
+                                       ("interrupted" if interrupted else "pending", encode(retained), "交互结果未知；确认可以重新执行信源步骤后继续" if interrupted else sibling["error"] if sibling["lane"] == "manual" else "", 2 if sibling["id"] == page_id else 0, time.time(), mode["generation"]+1, sibling["id"]))
                     self.refresh(sibling["run_id"])
                 self.state.event("browser_mode_changed", "浏览器已切换为有头串行" if headed else "浏览器已恢复无头并发",
                                  details={"profile": profile, "sticky": sticky})
@@ -583,13 +754,14 @@ class Acquisition:
         except BrowserError as error:
             if error.code != "STALE_GENERATION":
                 return
-        self.state.execute("UPDATE acquisition_pages SET browser='{}' WHERE id=? AND state IN ('done','failed','cancelled')", (page["id"],))
+        retained = {"replayConfirmation": True} if browser.get("replayConfirmation") and page["state"] not in PAGE_TERMINAL else {}
+        self.state.execute("UPDATE acquisition_pages SET browser=? WHERE id=? AND (state IN ('done','failed','cancelled') OR (lane='manual' AND state='pending' AND prompt_started=0))", (encode(retained), page["id"]))
 
     async def check_prompt(self, page):
         run = self.state.one("SELECT * FROM runs WHERE id=?", (page["run_id"],))
         browser = json.loads(page["browser"])
         config = ClientConfig.model_validate(json.loads(run["config"]))
-        if browser.get("manualStep") or time.time()-browser.get("humanCheckAt", 0) < config.humanCheckIntervalSeconds:
+        if browser.get("manualStep") or browser.get("replayConfirmation") or time.time()-browser.get("humanCheckAt", 0) < config.humanCheckIntervalSeconds:
             return
         browser["humanCheckAt"] = time.time()
         self.save_browser(page["id"], browser)
@@ -610,7 +782,7 @@ class Acquisition:
         for page in self.state.rows("SELECT p.*,r.source FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE p.state='waiting_for_user'"):
             if page["id"] not in self.probes or self.probes[page["id"]].done():
                 self.probes[page["id"]] = self.spawn(self.check_prompt(page))
-        for page in self.state.rows("SELECT p.*,r.source FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE p.state IN ('done','failed','cancelled') AND json_extract(p.browser,'$.lease') IS NOT NULL"):
+        for page in self.state.rows("SELECT p.*,r.source FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE (p.state IN ('done','failed','cancelled') OR (p.lane='manual' AND p.state='pending' AND p.prompt_started=0)) AND json_extract(p.browser,'$.lease') IS NOT NULL"):
             if page["id"] not in self.cleanups:
                 self.cleanups.add(page["id"])
                 self.spawn(self._cleanup(page))
@@ -648,6 +820,9 @@ class Acquisition:
         if not self.active(row["run_id"]):
             return
         run = self.state.one("SELECT * FROM runs WHERE id=?", (row["run_id"],))
+        if run["automatic_expired"]:
+            self.state.execute("UPDATE outbox SET links_applied=1 WHERE id=?", (row["id"],))
+            return
         config = ClientConfig.model_validate(json.loads(run["config"]))
         queue, visited = json.loads(run["queue"]), json.loads(run["visited"])
         seen = {canonical_url(u) for u in queue+visited} | set(json.loads(run["browser"]).get("visitedAliases", []))
