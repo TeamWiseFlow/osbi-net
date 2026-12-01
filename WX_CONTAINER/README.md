@@ -14,11 +14,11 @@ API tokens, desktop passwords or customer configuration.
 ## Prepare
 
 Use Linux amd64 with Docker Engine and Docker Compose. The approved image
-includes the WeChat 4.1.1.8 client. Get the public repository through the domestic
-AtomGit mirror, or use an existing OSBI-Net checkout:
+includes the WeChat 4.1.1.8 client. Get the public repository or use an existing
+OSBI-Net checkout that contains this directory:
 
 ```bash
-git clone --branch dev https://atomgit.com/wiseflow/osbi-net.git
+git clone --branch dev https://github.com/TeamWiseFlow/osbi-net.git
 cd osbi-net/WX_CONTAINER
 cp .env.example .env
 cp config.example.toml config.toml

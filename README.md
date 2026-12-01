@@ -108,8 +108,8 @@ and available only after authorization. Contact
 [zm.zhao@foxmail.com](mailto:zm.zhao@foxmail.com) to request access.
 
 The templates contain no login credentials and do not grant image access. The
-image reference and Registry credentials are supplied separately; users can get
-the templates from the public AtomGit mirror without private Git-server keys.
+image reference and Registry credentials are supplied separately. Templates are
+distributed with OSBI-Net without private Git-server keys.
 
 ## Run the Shared Server
 

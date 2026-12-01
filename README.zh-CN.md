@@ -90,7 +90,7 @@ Markdown／导语 TXT 保持原文件名规则。
 感兴趣请联系：[zm.zhao@foxmail.com](mailto:zm.zhao@foxmail.com)。
 
 公开模板不含登录凭据，也不授予镜像访问权限。镜像地址和 Registry 授权另行提供；
-用户可以从公开的 AtomGit 镜像仓获取这些模板，无需配置私有 Git 服务器的 SSH Key。
+部署模板随 OSBI-Net 一起发布，无需配置私有 Git 服务器的 SSH Key。
 获得授权后，复制 `.env.example` 为 `.env`、`config.example.toml` 为 `config.toml`，
 填写授权镜像地址和自己的 API Token，登录 Registry 后运行 `docker compose up -d`。
 
