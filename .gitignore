@@ -1,6 +1,5 @@
 # node
 node_modules/
-package-lock.json
 
 # default ignore
 /shelf/
@@ -27,3 +26,32 @@ tests/openclaw/
 openclaw/
 openclaw_for_business/
 apply-addons.sh
+
+# OSBI runtime and build artifacts
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.coverage
+.osbi/
+test-results/
+client/backend/browser/dist/
+
+# Local regression and integration suites are not published.
+tests/
+test/
+test_*.py
+*_test.py
+conftest.py
+*.test.*
+*.spec.*
+
+# Private planning and development records
+/docs/internal/
+/docs/plans/
+/docs/architecture.md
+/docs/development-plan.md
+/docs/dashboard-demo.md
+/docs/reference-baseline.md
+/docs/verification.md
+/docs/vision-design.md
