@@ -83,6 +83,17 @@ Markdown／导语 TXT 保持原文件名规则。
 完整 Client 手册：**[English](client/README.md)** · **[简体中文](client/README.zh-CN.md)**，
 涵盖环境要求、公众号依赖、首次配置、调度、报告、CLI／Agent、缓存、升级与排障。
 
+## 可选微信模块
+
+[WX_CONTAINER](WX_CONTAINER/README.md) 仅公开部署模板。微信模块的实现源码和容器镜像
+不公开，仅向有微信公众号或微信群信息获取需求的用户授权开放。
+感兴趣请联系：[zm.zhao@foxmail.com](mailto:zm.zhao@foxmail.com)。
+
+公开模板不含登录凭据，也不授予镜像访问权限。镜像地址和 Registry 授权另行提供；
+用户可以从公开的 AtomGit 镜像仓获取这些模板，无需配置私有 Git 服务器的 SSH Key。
+获得授权后，复制 `.env.example` 为 `.env`、`config.example.toml` 为 `config.toml`，
+填写授权镜像地址和自己的 API Token，登录 Registry 后运行 `docker compose up -d`。
+
 ## 运行共享 Server
 
 在独立 Server 主机使用 Python 3.12+，仅安装 server extra：
@@ -143,6 +154,7 @@ client/scripts/           Installer, runtime helpers and host adapters
 client/skills/            Shared management/query skills
 contracts/                Shared transport and utility library
 docs/                     Current usage and protocol documentation
+WX_CONTAINER/             Templates for the optional private WeChat module
 ```
 
 ## 部署前须知：原文存储、知识产权与责任声明

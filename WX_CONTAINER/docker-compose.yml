@@ -1,0 +1,47 @@
+name: osbi-wx
+
+services:
+  wechat:
+    image: ${WX_CONTAINER_IMAGE:?Set WX_CONTAINER_IMAGE in .env using the authorized image reference}
+    pull_policy: always
+    container_name: wechat-linux-container
+    # Load the writable configuration from the application user's home.
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        chown wechat:wechat /home/wechat/config.toml
+        exec /usr/local/bin/start.sh
+    stdin_open: true
+    tty: true
+    cap_add:
+      - SYS_ADMIN
+      - SYS_PTRACE
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    ports:
+      # Use a local browser or an SSH tunnel for desktop and API access.
+      - "127.0.0.1:5901:5901"
+      - "127.0.0.1:6080:6080"
+      - "127.0.0.1:8899:8899"
+    volumes:
+      - wechat-data:/home/wechat/.xwechat
+      - type: bind
+        source: ./config.toml
+        target: /home/wechat/config.toml
+        bind:
+          create_host_path: false
+    shm_size: '512m'
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8899/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  wechat-data:

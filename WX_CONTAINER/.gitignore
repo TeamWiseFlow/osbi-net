@@ -1,0 +1,13 @@
+# Device-specific credentials and runtime configuration.
+.env
+.env.*
+!.env.example
+config.toml
+docker-compose.override.yml
+docker-compose.override.yaml
+
+# Local data, logs and image archives.
+data/
+*.log
+*.tar
+*.tar.gz

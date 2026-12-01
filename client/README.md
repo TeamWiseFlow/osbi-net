@@ -195,6 +195,10 @@ installation. The installer does not provide it. The hunter discovers article
 URLs and the browser captures article bodies; programmable steps are not used
 for this source type.
 
+Deployment templates for the optional private WeChat module are in
+[WX_CONTAINER](../WX_CONTAINER/README.md). Image access requires authorization;
+contact [zm.zhao@foxmail.com](mailto:zm.zhao@foxmail.com).
+
 ### Parallel Pages and Manual Verification
 
 Sources sharing a browser profile use one browser instance and separate task pages.
