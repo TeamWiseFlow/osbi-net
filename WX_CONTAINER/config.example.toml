@@ -1,0 +1,10 @@
+# Replace this placeholder with a unique token before using the API.
+[api]
+token = "replace-with-your-api-token"
+
+# Optional contact or group display names to monitor after login.
+[listen]
+auto = []
+
+[timing]
+at_delay_ms = 0

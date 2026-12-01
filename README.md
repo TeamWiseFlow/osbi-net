@@ -99,6 +99,18 @@ Read the complete client manuals: **[English](client/README.md)** ·
 WeChat dependencies, first setup, schedules, report configuration, CLI/agents,
 caches, upgrades and troubleshooting.
 
+## Optional WeChat Module
+
+For users who need information acquisition from WeChat Official Accounts or
+WeChat groups, [WX_CONTAINER](WX_CONTAINER/README.md) provides public deployment
+templates. The module's implementation source and container images are private
+and available only after authorization. Contact
+[zm.zhao@foxmail.com](mailto:zm.zhao@foxmail.com) to request access.
+
+The templates contain no login credentials and do not grant image access. The
+image reference and Registry credentials are supplied separately. Templates are
+distributed with OSBI-Net without private Git-server keys.
+
 ## Run the Shared Server
 
 Use Python 3.12+ on a separate server host. Install only the server extra:
@@ -165,6 +177,7 @@ client/scripts/           Installer, runtime helpers and host adapters
 client/skills/            Shared management/query skills
 contracts/                Shared transport and utility library
 docs/                     Current usage and protocol documentation
+WX_CONTAINER/             Templates for the optional private WeChat module
 ```
 
 ## Content Storage, Intellectual Property and Responsibility

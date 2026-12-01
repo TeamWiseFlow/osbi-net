@@ -165,6 +165,9 @@ TopNews 的中文 **加油站** 在英文界面中显示为 **Do you Know**。
 可用 `WECHAT_LINUX_CONTAINER_CONTAINER`、`WECHAT_LINUX_CONTAINER_WX_USER_DIR`、`WECHAT_LINUX_CONTAINER_KEYS_FILE` 选择该环境。
 Client 安装程序不提供这套环境。Hunter 发现文章 URL，正文由浏览器抓取，公众号信源不使用可编程步骤。
 
+可选私有微信模块的部署模板见 [WX_CONTAINER](../WX_CONTAINER/README.md)。
+镜像需授权获取，有需求请联系 [zm.zhao@foxmail.com](mailto:zm.zhao@foxmail.com)。
+
 ### 页面并发与人工验证
 
 共用浏览器 Profile 的信源使用同一个浏览器实例，各个采集页面独立运行。
