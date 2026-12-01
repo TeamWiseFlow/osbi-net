@@ -35,7 +35,7 @@ destination. This is an online installer, not a fully offline bundle.
 ## Build and Publish
 
 The GitHub Action `.github/workflows/build-client-dist.yml` builds on Ubuntu
-22.04 amd64 from the selected tag. It uses nodejs.org, the official
+22.04 amd64 from the selected branch or tag. It uses nodejs.org, the official
 python-build-standalone GitHub repository, npmjs.org, pypi.org and the browser
 lock's original upstream URLs. Runtime and browser data hashes are checked.
 Native Python client dependencies therefore remain compatible with the oldest
@@ -45,10 +45,20 @@ supported Ubuntu release. Local builds use the same script:
 bash client/scripts/build-dist.sh v0.1.0 /absolute/output/directory
 ```
 
-Publish a `v*` tag, or dispatch **Build Client Tarball** with an existing tag.
-Both the archive and its `.sha256` sidecar are attached to the GitHub release;
-workflow artifacts retain a copy for 14 days. Creating a tag/release is a separate
-release operation, not a side effect of developing the installer.
+For a test build, dispatch **Build Client Tarball**, select the source branch
+and enter a version label such as `v0.1.0-ci.1`. The label names the archive;
+it does not require or create a Git tag. For example:
+
+```bash
+gh workflow run build-client-dist.yml --ref dev -f tag=v0.1.0-ci.1
+```
+
+Manual runs upload the archive and its `.sha256` sidecar as an Actions artifact
+retained for 14 days. They do not create or update a GitHub release. Publishing
+a `v*` tag builds that tag and attaches both files to its GitHub release, with
+the same Actions artifact retained. Creating a tag/release is a separate release
+operation, not a side effect of developing the installer. The workflow must be
+present on the repository's default branch before GitHub accepts manual dispatch.
 
 The AtomGit code mirror is `https://atomgit.com/wiseflow/osbi-net`. Synchronize
 the same tag, create its release in AtomGit and upload the **unchanged archive and

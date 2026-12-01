@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag (for example v0.1.0)'
+        description: 'Tarball version label (for example v0.1.0-ci.1); manual runs do not publish a release'
         required: true
         type: string
 
@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           persist-credentials: false
       - name: Build Ubuntu amd64 distribution
         run: bash client/scripts/build-dist.sh "$RELEASE_TAG" "$RUNNER_TEMP/out"
@@ -78,6 +78,7 @@ jobs:
           path: ${{ runner.temp }}/out/*
           retention-days: 14
       - name: Publish GitHub release assets
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
