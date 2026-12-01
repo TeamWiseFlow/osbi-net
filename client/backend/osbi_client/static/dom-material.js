@@ -84,34 +84,44 @@ function readDom(maxSegments = 1200) {
     const tables = new Map();
     let complexTables = 0, metadataUnresolved = false, infoTables = 0;
     const metaColumn = /^(发布(日期|时间|者|机构|人)|作者|来源|生成日期|更新时间|修改时间)$/;
-    const infoLabel = /^(索\s*取\s*号|文件编号|文号|发文字号|发文机关|载体类型|记录形式|公开类别|关键词|内容描述|主题分类|体裁分类|服务对象|信息名称|发布机构|发布日期|成文日期|印发日期)$/;
-    const distinctiveInfoLabel = /^(索取号|文件编号|文号|发文字号|发布机构|公开类别|载体类型|记录形式|内容描述)$/;
-    const identifierInfoLabel = /^(索\s*取\s*号|文件编号|文号|发文字号)$/;
+    const infoLabel = /^(索取号|索引号|文件编号|文号|发文字号|发文机关|载体类型|记录形式|公开类别|关键词|内容描述|主题分类|体裁分类|服务对象|信息名称|标题|发布机构|发布日期|成文日期|印发日期)$/;
+    const distinctiveInfoLabel = /^(索取号|索引号|文件编号|文号|发文字号|发布机构|公开类别|载体类型|记录形式|内容描述)$/;
+    const identifierInfoLabel = /^(索取号|索引号|文件编号|文号|发文字号)$/;
+    const infoKey = text => text.replace(/\s+/gu, '').replace(/[：:]$/, '');
     const hasColumnHeader = table => !!table.tHead ||
         [...table.rows].some(row => {
             const cells = [...row.cells], headers = cells.filter(cell => cell.tagName === 'TH').length;
             return headers >= 2 && headers > cells.length / 2;
         });
-    const keyValueInfoLabels = table => {
-        if (hasColumnHeader(table))
+    const keyValueInfoPairs = table => {
+        if (hasColumnHeader(table) || table.querySelector('table'))
             return null;
         const pairs = [];
         for (const row of table.rows) {
             const cells = [...row.cells];
-            if (cells.length >= 2 && cells[0].tagName === 'TH' && cells.slice(1).every(cell => cell.tagName === 'TD')) {
-                pairs.push([cells[0].innerText.trim(), cells[1].innerText.trim()]);
+            if (!cells.length)
                 continue;
-            }
+            if (cells.length % 2)
+                return null;
             for (let index = 0; index + 1 < cells.length; index += 2) {
-                const label = cells[index].innerText.trim(), value = cells[index + 1].innerText.trim();
-                if (infoLabel.test(label) && !infoLabel.test(value))
-                    pairs.push([label, value]);
+                const label = infoKey(cells[index].innerText.trim()), value = cells[index + 1].innerText.trim();
+                // Every pair must be metadata before excluding the entire table.
+                if (!infoLabel.test(label) || infoLabel.test(infoKey(value)))
+                    return null;
+                pairs.push([label, value]);
             }
         }
         const labels = pairs.map(([label]) => label);
         return pairs.length >= 2 && labels.filter(label => distinctiveInfoLabel.test(label)).length >= 2 &&
-            labels.some(label => identifierInfoLabel.test(label)) ? labels : null;
+            labels.some(label => identifierInfoLabel.test(label)) ? pairs : null;
     };
+    // A single unmerged cell containing blocks is a layout wrapper. Descend
+    // through it so article paragraphs and any real child tables stay separate.
+    const layoutTable = (table, rows) => rows.length === 1 && rows[0].cells.length === 1 &&
+        !table.caption && !table.tHead && !table.tFoot && !['table', 'grid', 'treegrid'].includes(table.getAttribute('role')) &&
+        [...rows[0].cells].every(cell => cell.tagName === 'TD' &&
+            ['rowspan', 'colspan'].every(attribute => !cell.hasAttribute(attribute) || /^0*1$/.test(cell.getAttribute(attribute).trim())) &&
+            !!cell.querySelector('table,article,main,section,div,p,h1,h2,h3,h4,h5,h6,ul,ol,pre,blockquote'));
     // Resolve spans into a rectangular grid before assigning column labels.
     // Reuse the originating cell for row spans so each record keeps its group.
     const tableGrid = (table, rows) => {
@@ -152,11 +162,23 @@ function readDom(maxSegments = 1200) {
         const rows = [...table.rows];
         if (!rows.length || !visible(table))
             continue;
-        const infoLabels = keyValueInfoLabels(table);
-        if (infoLabels) {
+        if (layoutTable(table, rows)) {
+            tables.set(table, { layout: true });
+            continue;
+        }
+        const infoPairs = keyValueInfoPairs(table);
+        if (infoPairs) {
             infoTables++;
             metadataNodes.add(table);
-            metadataEvidence.push({ path: pathOf(table), text: infoLabels.join(' / '), selector: 'key-value-info-table' });
+            metadataEvidence.push({ path: pathOf(table), text: infoPairs.map(([label, value]) => `${label}：${value}`).join('\n'),
+                selector: 'key-value-info-table', links: metadataLinks(table) });
+            const fields = { '发布日期': 'publishedAt', '成文日期': 'writtenAt', '印发日期': 'issuedAt',
+                '发文机关': 'issuedBy', '发布机构': 'publisher', '信息名称': 'title', '标题': 'title' };
+            for (const [label, value] of infoPairs) {
+                const field = fields[label];
+                if (field && value && (!meta[field] || (field === 'title' && meta.title === document.title)))
+                    meta[field] = value;
+            }
             continue;
         }
         const grid = tableGrid(table, rows);
@@ -329,6 +351,11 @@ function readDom(maxSegments = 1200) {
     function walk(el) {
         if (!visible(el) || excluded(el) || ['SVG', 'CANVAS', 'IFRAME', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName))
             return;
+        if (el.tagName === 'TR' && tables.get(el.closest('table'))?.layout) {
+            for (const cell of el.cells)
+                walk(cell);
+            return;
+        }
         if (atomic.has(el.tagName)) {
             emit(el);
             return;
@@ -339,7 +366,7 @@ function readDom(maxSegments = 1200) {
         }
         const children = [...el.childNodes];
         const structural = node => node.nodeType === Node.ELEMENT_NODE &&
-            (atomic.has(node.tagName) || /^(block|list-item|table|table-row-group|table-header-group|table-footer-group|table-row|flex|grid)$/.test(getComputedStyle(node).display));
+            (node.contains(target) || atomic.has(node.tagName) || /^(block|list-item|table|table-row-group|table-header-group|table-footer-group|table-row|flex|grid)$/.test(getComputedStyle(node).display));
         if (!children.some(structural)) {
             emit(el);
             return;

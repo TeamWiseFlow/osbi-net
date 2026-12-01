@@ -1,5 +1,6 @@
 """Persistent bounded acquisition caches, separate from server processing identity."""
 import json
+from pathlib import Path
 import time
 from osbi_contracts.storage import digest, encode
 from osbi_contracts.urls import canonical_url
@@ -16,12 +17,15 @@ class LocalCache:
           id TEXT PRIMARY KEY,body TEXT NOT NULL,captured REAL NOT NULL,expires REAL NOT NULL,size INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS capture_aliases (
           id TEXT PRIMARY KEY,entry_id TEXT NOT NULL REFERENCES capture_cache(id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS capture_failures (
+          id TEXT PRIMARY KEY,body TEXT NOT NULL,captured REAL NOT NULL,expires REAL NOT NULL,size INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS submission_cache (
           id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,body TEXT NOT NULL DEFAULT '{}',
           expires REAL NOT NULL,updated REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS image_text_cache (
           id TEXT PRIMARY KEY,body TEXT NOT NULL,expires REAL NOT NULL,updated REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS capture_age ON capture_cache(captured);
+        CREATE INDEX IF NOT EXISTS capture_failure_age ON capture_failures(captured);
         CREATE INDEX IF NOT EXISTS submission_age ON submission_cache(updated);
         CREATE INDEX IF NOT EXISTS image_text_age ON image_text_cache(updated);
         """)
@@ -57,12 +61,16 @@ class LocalCache:
         complete = bool(body.get('feedUrls') or body.get('blocks') or body.get('links'))
         if body.get('status') and body['status'] != {'access': 'ok', 'load': 'ready'}:
             complete = False
-        if not complete or not ttl or size > policy.maxBytes or body.get('meta', {}).get('mediaPending'):
-            return
-        key = digest([scope, canonical_url(url)])
         meta = body.get('meta', {})
         aliases = {canonical_url(u) for u in (url, meta.get('finalUrl', ''), meta.get('canonicalUrl', ''))}
         aliases.discard('')
+        if complete:
+            # A successful retry supersedes failures even if its material is not cached.
+            for alias in aliases:
+                self.state.execute("DELETE FROM capture_failures WHERE id=?", (self.failure_key(alias, scope),))
+        if not complete or not ttl or size > policy.maxBytes or body.get('meta', {}).get('mediaPending'):
+            return
+        key = digest([scope, canonical_url(url)])
         ttl = min([ttl, *[policy.ttl(alias) for alias in aliases]])
         if not ttl:
             return
@@ -75,16 +83,54 @@ class LocalCache:
                 conn.execute("INSERT OR REPLACE INTO capture_aliases VALUES (?,?)", (digest([scope, alias]), key))
         self.prune_capture(policy, now=now)
 
+    @staticmethod
+    def capture_revision():
+        root = Path(__file__).parent
+        # Repaired extractors must retry old failures, including during a hot update.
+        return digest([(root / name).read_text() for name in
+                       ('browser.py', 'snapshot_index.py', 'static/dom-material.js')])
+
+    def failure_key(self, url, scope, revision=None):
+        return digest(['capture-failure/v1', revision or self.capture_revision(), scope, canonical_url(url)])
+
+    def capture_failure_get(self, url, scope, policy, *, now=None, revision=None):
+        now = time.time() if now is None else now
+        ttl = policy.ttl(url)
+        if not ttl:
+            return None
+        row = self.state.one("SELECT * FROM capture_failures WHERE id=?", (self.failure_key(url, scope, revision),))
+        if not row or min(row['expires'], row['captured'] + ttl) <= now:
+            return None
+        return json.loads(row['body'])
+
+    def capture_failure_put(self, url, scope, code, message, policy, *, now=None, revision=None):
+        # Loading, network and verification failures remain independently retryable.
+        if code != 'CAPTURE_UNSUPPORTED':
+            return
+        now = time.time() if now is None else now
+        ttl = policy.ttl(url)
+        body = encode({'code': code, 'message': message})
+        size = len(body.encode())
+        if not ttl or size > policy.maxBytes:
+            return
+        self.state.execute("""INSERT INTO capture_failures VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            body=excluded.body,captured=excluded.captured,expires=excluded.expires,size=excluded.size""",
+            (self.failure_key(url, scope, revision), body, now, now + ttl, size))
+        self.prune_capture(policy, now=now)
+
     def prune_capture(self, policy, *, now=None):
         now = time.time() if now is None else now
         with self.state.transaction() as conn:
             conn.execute("DELETE FROM capture_cache WHERE expires<=?", (now,))
-            rows = conn.execute("SELECT id,size FROM capture_cache ORDER BY captured DESC").fetchall()
+            conn.execute("DELETE FROM capture_failures WHERE expires<=?", (now,))
+            rows = conn.execute("""SELECT id,size,captured,'capture_cache' AS cache FROM capture_cache
+                UNION ALL SELECT id,size,captured,'capture_failures' AS cache FROM capture_failures
+                ORDER BY captured DESC""").fetchall()
             size = 0
             for i, row in enumerate(rows):
                 size += row['size']
                 if i >= policy.maxEntries or size > policy.maxBytes:
-                    conn.execute("DELETE FROM capture_cache WHERE id=?", (row['id'],))
+                    conn.execute(f"DELETE FROM {row['cache']} WHERE id=?", (row['id'],))
 
     def reserve(self, key, owner_id, ttl, *, now=None):
         if not key:

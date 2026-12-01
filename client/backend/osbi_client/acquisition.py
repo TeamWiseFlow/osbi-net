@@ -164,7 +164,8 @@ class Acquisition:
                            (state, prompt["prompt"] if prompt else "", error, time.time(), run_id))
         if state in TERMINAL:
             self.state.event("run_finished" if state == "succeeded" else "run_failed",
-                             "采集与筛选处理已完成" if state == "succeeded" else error, run_id=run_id)
+                             "采集与筛选处理已完成" if state == "succeeded" else "采集任务已结束，存在失败记录",
+                             run_id=run_id, details={"error": error} if state == "failed" else None)
 
     def cancel(self, run_id, reason="任务已取消", *, terminal="cancelled"):
         row = self.state.one("SELECT state FROM runs WHERE id=?", (run_id,))
@@ -413,6 +414,10 @@ class Acquisition:
         epoch = self.profile(profile)["generation"]
         browser = json.loads(page["browser"])
         browser["epoch"] = epoch
+        parent_browser = json.loads(run["browser"])
+        cache_scope = ""
+        capture_revision = None
+        failure_cached = False
         self.state.execute("UPDATE acquisition_pages SET generation=? WHERE id=?", (epoch, page_id))
         try:
             if page["kind"] == "discovery":
@@ -426,11 +431,15 @@ class Acquisition:
                 await self.defer_manual(page_id, "信源包含人工操作，已加入该 Profile 的人工队列", browser)
                 return
             with self.scope(page_id, browser):
-                parent_browser = json.loads(run["browser"])
                 first = page["url"] == source.url
                 cache_scope = self.daemon.cache.scope(source, config, first)
+                capture_revision = self.daemon.cache.capture_revision()
                 material = None
                 if not parent_browser.get("forceRefresh") and not browser.get("pageReady") and page["step"] == 0:
+                    failure = self.daemon.cache.capture_failure_get(page["url"], cache_scope, config.captureCache, revision=capture_revision)
+                    if failure:
+                        failure_cached = True
+                        raise BrowserError(failure["code"], failure["message"])
                     material = self.daemon.cache.capture_get(page["url"], cache_scope, config.captureCache)
                 if material is None:
                     if browser.get("replayConfirmation") and not browser.get("confirmed"):
@@ -458,9 +467,16 @@ class Acquisition:
             if not self.page_active(page_id, run_id, epoch):
                 return
             if error.code in {"CAPTURE_PARTIAL", "CAPTURE_UNSUPPORTED"}:
+                if error.code == "CAPTURE_UNSUPPORTED" and cache_scope and not failure_cached:
+                    # Concurrent workers may both have missed the record before capture.
+                    known = self.daemon.cache.capture_failure_get(page["url"], cache_scope, config.captureCache, revision=capture_revision)
+                    self.daemon.cache.capture_failure_put(page["url"], cache_scope, error.code, str(error), config.captureCache, revision=capture_revision)
+                    failure_cached = bool(known) and not parent_browser.get("forceRefresh")
                 self.state.execute("UPDATE acquisition_pages SET state='failed',error=? WHERE id=?", (str(error), page_id))
                 self.drop_url(run_id, page["url"])
-                self.state.event("capture_failed", str(error), run_id=run_id, level="warning",
+                self.state.event("capture_failure_cached" if failure_cached else "capture_failed",
+                                 "该页面已有解析失败记录，本次不重复告警" if failure_cached else str(error),
+                                 run_id=run_id, level="info" if failure_cached else "warning",
                                  details={"code": error.code, "url": page["url"]})
                 await self.finish_verification(profile, page_id)
             elif error.code == "OUTCOME_UNKNOWN":

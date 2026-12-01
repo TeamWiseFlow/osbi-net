@@ -105,6 +105,13 @@ exhausted partial-page grace fails it with `CAPTURE_PARTIAL`. Both emit a failur
 notification and allow other pages to continue. They never request human
 verification or restart a profile. Reserve manual prompts for real login or
 verification gates and explicit workflow steps. Affected pages are not submitted.
+`CAPTURE_UNSUPPORTED` also creates a local failure record under the capture
+cache's scope, TTL and capacity limits. Later runs skip the page without another
+warning and retain its failed status. Restarting preserves this record; expiry,
+explicit refresh or extractor changes permit a new attempt. Partial-load,
+network and verification failures do not create this record.
+Failed-run completion notifications summarize the outcome; the detailed reason
+remains in the run's error and the event's `details.error`.
 
 Each profile owns a headless automatic queue and a separate manual FIFO.
 Defer verification pages and explicit manual workflows without stopping the

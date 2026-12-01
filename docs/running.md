@@ -120,6 +120,14 @@ Neither code creates manual prompts or restarts a profile; remaining pages conti
 Old technical prompts can resume automatically to record their failure once no
 verification gate remains.
 
+`CAPTURE_UNSUPPORTED` outcomes are persisted locally within the capture cache's
+scope, TTL and capacity limits. Repeated runs skip known unsupported pages and
+record an informational event instead of another warning; their status remains
+failed. Expiry, explicit refresh or changed extractor code permits a new attempt.
+Partial-load, network and verification failures are not cached this way.
+Failed-run completion events summarize the outcome and retain the detailed
+reason in `details.error`, without repeating the page warning as their message.
+
 Manual items start their at-most-30-minute clock on the first actual prompt;
 waiting in the manual FIFO consumes no manual timeout. An expired item clears
 only its profile's current manual batch and stops that headed browser. New

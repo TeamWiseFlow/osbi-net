@@ -228,6 +228,10 @@ Only login/verification gates and explicit manual workflow steps request human
 action. Tables with consistent merged cells are supported, including categories
 spanning multiple rows, grouped column headings, notes and blank forms. Each
 record retains its category to preserve the association with its values.
+Single-cell layout tables wrapping article blocks are traversed as containers;
+any data tables inside are still validated independently. Document metadata
+tables accept spaced labels and trailing colons, preserving publication and
+document dates separately from body text.
 Tables with overlapping or incomplete cells, or metadata that the extractor
 cannot reliably separate, fail that page with `CAPTURE_UNSUPPORTED`; other pages
 continue. Capture failure notifications show the full page URL as a link that opens in a new tab,
@@ -409,6 +413,15 @@ default; per-domain TTLs can override that. A hit retains the original capture
 age. Submission caching is separate (seven days by default), and reuses results
 only within the applicable server/content/configuration scope. Neither cache is
 a server-wide freshness guarantee. TTL `0` disables its cache.
+
+Pages rejected with `CAPTURE_UNSUPPORTED` also retain a local failure record
+under the same capture scope and TTL. Later runs skip that page and suppress
+repeated warnings while retaining its failed status. This record survives
+restarts; cache hits do not extend its expiry. Explicit refresh, expiry or an
+extractor update permits another capture. Partial loads, network errors and
+verification gates remain retryable and do not create this record.
+Task completion uses a summary notification; the detailed page warning is not
+repeated as the completion message.
 
 URL fragments in **Excluded URL fragments** use substring matching, with source
 start URLs exempt. Refresh a source explicitly when retesting a cached page:
