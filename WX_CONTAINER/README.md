@@ -53,8 +53,10 @@ bind to host loopback. For a remote host, forward the required ports over SSH.
 The container is named `wechat-linux-container`, matching the OSBI client default.
 The API is at `http://localhost:8899`; requests use
 `Authorization: Bearer <your-api-token>`. Configuration is mounted from the local
-`config.toml`; WeChat data is stored in the `osbi-wx_wechat-data` named volume.
-This deployment does not automatically migrate another container's data volume.
+`config.toml`. The `osbi-wx_wechat-data` volume preserves `.xwechat`, including
+database keys, and `osbi-wx_wechat-documents` preserves `Documents`, including
+account databases stored there. Both survive container recreation. This
+deployment does not automatically migrate another container's data volumes.
 
 ```bash
 docker compose logs -f wechat
@@ -65,6 +67,6 @@ docker compose down
 
 Use `restart` after editing configuration. `up -d` checks the authorized image
 reference for updates and recreates the container when it changes. Keep `.env`,
-`config.toml` and the data volume during upgrades. `down` preserves the named
-volume. The OSBI client and this container run separately; install the client
+`config.toml` and both data volumes during upgrades. `down` preserves the named
+volumes. The OSBI client and this container run separately; install the client
 with the [client deployment guide](../client/README.md).
