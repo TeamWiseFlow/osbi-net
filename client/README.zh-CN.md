@@ -50,7 +50,10 @@ bash "$HOME/osbi-client/current/client/scripts/deepseek-harness/run.sh"
 ```
 
 该命令使用已经安装的 DSH。保存模型设置后可以关闭 Web 进程，两个用户服务不依赖该终端。
-后续修改配置后重启 `dsh-feishu.service`。请通过机器人可见范围和 `allowedChats`
+桥接使用 DSH 解析后的默认模型；Web patch 只有界面设置时也能继承内置默认值。
+后续修改模型配置后重启 `dsh-feishu.service`，再发送 `/new` 让新会话使用默认模型；
+已有会话保留原来的模型选择。发送 `/model` 查看或切换当前会话的模型。
+请通过机器人可见范围和 `allowedChats`
 限定可以操作这台桌面的用户。
 
 安装后打开 **http://127.0.0.1:8781/settings**。再次运行同一安装程序即可升级，保留

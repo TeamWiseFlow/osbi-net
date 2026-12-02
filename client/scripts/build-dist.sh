@@ -52,22 +52,12 @@ cp "$ROOT/client/README.md" "$ROOT/client/README.zh-CN.md" "$pkg/client/"
 cp "$ROOT/LICENSE" "$pkg/"
 
 # Bundle only the pinned bridge source; DSH itself is installed from npm on target.
-fetch "https://codeload.github.com/TeamWiseFlow/codes/tar.gz/$OSBI_FEISHU_COMMIT" \
+fetch "https://codeload.github.com/$OSBI_FEISHU_REPOSITORY/tar.gz/$OSBI_FEISHU_COMMIT" \
   "$stage/codes.tar.gz" "$OSBI_FEISHU_ARCHIVE_SHA256"
 mkdir "$stage/codes"
 tar -xzf "$stage/codes.tar.gz" --strip-components=1 -C "$stage/codes"
 cp -a "$stage/codes/dsh-feishu" "$pkg/client/dsh-feishu"
 cp "$stage/codes/LICENSE" "$pkg/client/dsh-feishu/LICENSE"
-# Isolate SDK message de-duplication when a customer configures multiple bots.
-"$python" - "$pkg/client/dsh-feishu/feishu-dsh-bridge.mjs" <<'PY'
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-text = path.read_text()
-anchor = 'const channel = Lark.createLarkChannel({'
-assert text.count(anchor) == 1, 'Review the pinned bridge before updating it'
-path.write_text(text.replace(anchor, anchor + '\n    cache: new Lark.DefaultCache(),'))
-PY
 
 # Ship compiled JS and lockfiles, never the runner's node_modules or venv.
 browser="$pkg/client/backend/browser"
@@ -81,12 +71,12 @@ npm run build --prefix "$browser"
 node "$pkg/client/scripts/prepare-dist-data.mjs"
 rm -rf "$browser/node_modules" "$browser/src" "$browser/tsconfig.json"
 find "$pkg" -type d -name __pycache__ -prune -exec rm -rf {} +
-TAG="$tag" COMMIT="$(git -C "$ROOT" rev-parse HEAD)" FEISHU_COMMIT="$OSBI_FEISHU_COMMIT" DSH_VERSION="$OSBI_DSH_VERSION" "$python" - "$pkg/build-info.json" <<'PY'
+TAG="$tag" COMMIT="$(git -C "$ROOT" rev-parse HEAD)" FEISHU_REPOSITORY="$OSBI_FEISHU_REPOSITORY" FEISHU_COMMIT="$OSBI_FEISHU_COMMIT" DSH_VERSION="$OSBI_DSH_VERSION" "$python" - "$pkg/build-info.json" <<'PY'
 import json, os, sys
 from pathlib import Path
 Path(sys.argv[1]).write_text(json.dumps({"tag": os.environ["TAG"], "commit": os.environ["COMMIT"],
     "platform": "ubuntu-amd64", "format": 1, "dshVersion": os.environ["DSH_VERSION"],
-    "feishuCommit": os.environ["FEISHU_COMMIT"]}, indent=2) + "\n")
+    "feishuRepository": os.environ["FEISHU_REPOSITORY"], "feishuCommit": os.environ["FEISHU_COMMIT"]}, indent=2) + "\n")
 PY
 asset="osbi-client-${tag}-ubuntu-amd64.tar.gz"
 tar -czf "$output/$asset" -C "$pkg" .

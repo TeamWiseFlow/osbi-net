@@ -57,7 +57,11 @@ bash "$HOME/osbi-client/current/client/scripts/deepseek-harness/run.sh"
 
 This uses the already installed DSH. After saving model settings, the Web process
 can be closed; the two user services remain independent of that terminal.
-Restart `dsh-feishu.service` after subsequent configuration changes. Limit bot
+The bridge uses DSH's resolved default model, including the bundled default when
+the Web patch contains only UI settings. Restart `dsh-feishu.service` after model
+configuration changes and send `/new` to apply the default to a fresh conversation;
+existing sessions retain their model selection. Use `/model` to check or change
+the current session's model. Limit bot
 visibility and `allowedChats` to the users who should operate this desktop.
 
 Open **http://127.0.0.1:8781/settings** after installation. Re-run the same installer
