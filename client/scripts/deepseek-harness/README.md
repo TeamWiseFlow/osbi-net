@@ -29,9 +29,17 @@ bash ~/osbi-net/client/scripts/deepseek-harness/deploy-dsh-feishu.sh
 It stops/removes the existing `dsh-feishu.service`, installs DSH `0.2.2-rc.5`
 under `~/.local/share/dsh-feishu/dsh` (skipped when already present), repairs
 `~/.dsh/profiles/web` by adding `dsh-acp-app` while preserving its existing
-providers/model/UI settings, writes the managed `dsh-feishu.patch.yml` (Web host, unattended
-permission, ACP default-model route, OSBI MCP, steer sidecar), and installs the
-Codes bridge from AtomGit `feat/dsh` (or `--source <local-dir|git-url>`).
+providers/model/UI settings, writes the managed `dsh-feishu.patch.yml` (Web host,
+unattended permission, ACP default-model route, OSBI MCP, steer sidecar, and the
+`acp-standard-preset` row), and installs the Codes bridge from AtomGit `feat/dsh`
+(or `--source <local-dir|git-url>`).
+
+The managed overlay pins `agent-preset-registry.default: standard` and mounts
+`standard-preset.mjs` for ACP root sessions. `dsh-web-app` moves bash/read/edit
+behind Agent presets while `dsh-acp` creates sessions without one, so without
+this row a fresh Feishu session would only see host-plane MCP/session tools.
+The bridge also treats Feishu card failures and `230001` as a durable text
+fallback: a fallback message is never updated as a card.
 
 Requirements: Ubuntu x86_64, Node >= 24.9, npm, git, user `systemctl --user`,
 and an OSBI venv at `<project>/.venv/bin/osbi-mcp`. The Web UI listens on
@@ -44,6 +52,14 @@ npm packages are fetched from the Aliyun mirror `https://registry.npmmirror.com`
 (override with `NPM_REGISTRY`). `--source`, `--target`, `--dsh-home` and `--ref`
 override defaults; `--dry-run` only checks prerequisites. The script stops the bridge, so run it from a
 terminal, not from the Feishu session it hosts.
+
+Overlay regression test (no service changes):
+
+```sh
+cd client/scripts/deepseek-harness
+npm test                      # renders --print-overlay and checks the standard-preset overlay
+bash deploy-dsh-feishu.sh --print-overlay
+```
 
 ## Ubuntu tarball installation (legacy)
 
