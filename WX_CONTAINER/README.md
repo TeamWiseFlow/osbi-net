@@ -58,6 +58,17 @@ database keys, and `osbi-wx_wechat-documents` preserves `Documents`, including
 account databases stored there. Both survive container recreation. This
 deployment does not automatically migrate another container's data volumes.
 
+After starting the container and logging in, the OSBI client automatically finds
+the account database inside it. It scans all account directories under
+`/home/wechat/Documents/xwechat_files` and the legacy
+`/home/wechat/.local/share/weixin/data`, choosing the newest message directory
+among accounts containing `db_storage/message/biz_message_0.db`. Normal deployment
+does not require finding an account path or setting
+`WECHAT_LINUX_CONTAINER_WX_USER_DIR`. That variable remains an optional client
+backend override for a nonstandard layout or a specific account; set it to the
+container path above `db_storage`. Remove an obsolete override to restore
+automatic discovery.
+
 ```bash
 docker compose logs -f wechat
 docker compose restart wechat

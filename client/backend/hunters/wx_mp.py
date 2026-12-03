@@ -31,10 +31,38 @@ from .base import CatalogDiscovery, register
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONTAINER = "wechat-linux-container"
-DEFAULT_WX_USER_DIR = "/home/wechat/Documents/xwechat_files/lonely2012_b040"
+XWECHAT_ROOT = "/home/wechat/Documents/xwechat_files"
+LEGACY_DATA_ROOT = "/home/wechat/.local/share/weixin/data"
 DEFAULT_KEYS_FILE = "/home/wechat/.xwechat/wechat_keys.json"
 BIZ_DB_REL = "db_storage/message/biz_message_0.db"
 BIZ_DB_KEY_NAME = "message/biz_message_0.db"
+
+# Run inside the container so discovery uses its filesystem, not the host's.
+_USER_DIR_PROBE = """\
+import os
+import sys
+
+root, legacy, db_rel = sys.argv[1:]
+try:
+    entries = sorted(os.listdir(root))
+except FileNotFoundError:
+    entries = []
+user_dirs = [os.path.join(root, entry) for entry in entries]
+user_dirs.append(legacy)
+candidates = []
+for user_dir in user_dirs:
+    db_path = os.path.join(user_dir, db_rel)
+    if not os.path.isfile(db_path):
+        continue
+    try:
+        mtime = os.path.getmtime(os.path.dirname(db_path))
+    except OSError:
+        continue
+    candidates.append((mtime, user_dir))
+if not candidates:
+    raise SystemExit('no account with ' + db_rel + ' found')
+print(max(candidates, key=lambda candidate: candidate[0])[1])
+"""
 
 KEY_HEX_LEN = 96
 EXEC_TIMEOUT = 30.0
@@ -151,6 +179,24 @@ def _docker_cp(container, src, dst, timeout=CP_TIMEOUT):
             f"{proc.stderr.decode('utf-8', errors='replace').strip()}")
 
 
+def _discover_user_dir(container):
+    """Find an account with a biz database, preferring the newest message directory."""
+    try:
+        raw = _docker_exec(container, ["python3", "-c", _USER_DIR_PROBE,
+                                       XWECHAT_ROOT, LEGACY_DATA_ROOT, BIZ_DB_REL])
+        user_dir = raw.decode("utf-8").strip()
+        if not user_dir:
+            raise MpScanError("account directory probe returned no path")
+        return user_dir
+    except (MpScanError, OSError, subprocess.TimeoutExpired, UnicodeError) as error:
+        raise MpScanError(
+            f"Could not auto-discover the WeChat account directory in container '{container}': {error}. "
+            "Start the container and log in to WeChat; ensure the account database is accessible under "
+            f"{XWECHAT_ROOT} or {LEGACY_DATA_ROOT}. "
+            "Use WECHAT_LINUX_CONTAINER_WX_USER_DIR only to override a nonstandard account path "
+            "(the parent of db_storage).") from error
+
+
 def _read_key(container, keys_file):
     keys = json_loads(_docker_exec(container, ["cat", keys_file]))
     key = keys.get(BIZ_DB_KEY_NAME) or keys.get(BIZ_DB_REL)
@@ -200,6 +246,7 @@ def scan_wechat_linux_container(accounts, window_hours, *, container=None, user_
     """Scan the wechat-linux-container biz database for whitelisted article catalogs (blocking).
 
     Returns records sorted by publish_time desc, deduped by normalized URL.
+    Account path precedence: user_dir, environment override, container discovery.
     Raises MpScanError on any container/key/dependency/decrypt failure.
     """
     try:
@@ -213,15 +260,16 @@ def scan_wechat_linux_container(accounts, window_hours, *, container=None, user_
     whitelist = {name for name in accounts if name}
     if not whitelist:
         return []
-    container = container or os.environ.get("WECHAT_LINUX_CONTAINER_CONTAINER", DEFAULT_CONTAINER)
-    user_dir = user_dir or os.environ.get("WECHAT_LINUX_CONTAINER_WX_USER_DIR", DEFAULT_WX_USER_DIR)
-    keys_file = keys_file or os.environ.get("WECHAT_LINUX_CONTAINER_KEYS_FILE", DEFAULT_KEYS_FILE)
+    container = container or os.environ.get("WECHAT_LINUX_CONTAINER_CONTAINER") or DEFAULT_CONTAINER
+    user_dir = user_dir or os.environ.get("WECHAT_LINUX_CONTAINER_WX_USER_DIR")
+    keys_file = keys_file or os.environ.get("WECHAT_LINUX_CONTAINER_KEYS_FILE") or DEFAULT_KEYS_FILE
     cutoff = time.time() - window_hours * 3600
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="osbi_mp_"))
     records = []
     seen = set()
     try:
+        user_dir = user_dir or _discover_user_dir(container)
         key_hex = _read_key(container, keys_file)
         db_path = _copy_db(container, user_dir, tmp_dir)
         conn = _open_db(db_path, key_hex)

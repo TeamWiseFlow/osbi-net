@@ -165,8 +165,19 @@ TopNews 的中文 **加油站** 在英文界面中显示为 **Do you Know**。
 
 微信公众号信源需要每行填写一个与本机微信中完全一致的公众号显示名，固定入口为
 `https://mp.weixin.qq.com/`。目录 hunter 依赖另外部署并登录的 wechat-linux-container 及其微信数据库／密钥访问环境；
-可用 `WECHAT_LINUX_CONTAINER_CONTAINER`、`WECHAT_LINUX_CONTAINER_WX_USER_DIR`、`WECHAT_LINUX_CONTAINER_KEYS_FILE` 选择该环境。
-Client 安装程序不提供这套环境。Hunter 发现文章 URL，正文由浏览器抓取，公众号信源不使用可编程步骤。
+标准容器只需启动并登录微信，无需配置账号路径。每次目录扫库时，Client 会在容器内部扫描
+`/home/wechat/Documents/xwechat_files` 下所有账号目录，并兼容旧版
+`/home/wechat/.local/share/weixin/data` 目录。在包含
+`db_storage/message/biz_message_0.db` 的账号中，选择消息目录修改时间最新的一个；
+账号名不要求以 `wxid_` 开头。未找到数据库时会提示登录／数据库访问错误，登录后可重新运行。
+
+`WECHAT_LINUX_CONTAINER_WX_USER_DIR` 仅用于特殊布局或指定账号，填写容器内
+**`db_storage` 的上一级目录**。扫库函数显式传入的 `user_dir` 参数优先于该变量；
+变量未设置或为空时自动发现。非空覆盖值会直接使用，旧配置失效时需删除该值以恢复自动发现。
+`WECHAT_LINUX_CONTAINER_CONTAINER` 可覆盖 Docker 容器名（默认 `wechat-linux-container`），
+`WECHAT_LINUX_CONTAINER_KEYS_FILE` 可覆盖密钥 JSON 路径
+（默认 `/home/wechat/.xwechat/wechat_keys.json`）。Client 安装程序不提供微信环境。
+Hunter 发现文章 URL，正文由浏览器抓取，公众号信源不使用可编程步骤。
 
 可选私有微信模块的部署模板见 [WX_CONTAINER](../WX_CONTAINER/README.md)。
 镜像需授权获取，有需求请联系 [zm.zhao@foxmail.com](mailto:zm.zhao@foxmail.com)。

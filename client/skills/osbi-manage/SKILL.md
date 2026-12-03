@@ -176,8 +176,17 @@ stable CSS selectors for saved workflows; snapshot refs are session-specific.
 An `mp` source needs a separately deployed, logged-in `wechat-linux-container`
 and access to its database/key files. In the backend environment,
 `WECHAT_LINUX_CONTAINER_CONTAINER` selects the Docker name (default
-`wechat-linux-container`), `WECHAT_LINUX_CONTAINER_WX_USER_DIR` the user directory
-inside it, and `WECHAT_LINUX_CONTAINER_KEYS_FILE` the key JSON path inside it.
+`wechat-linux-container`). Standard deployments only need the container started
+and WeChat logged in: the client automatically scans all account directories in
+`/home/wechat/Documents/xwechat_files` and the legacy
+`/home/wechat/.local/share/weixin/data`, selecting the newest message directory
+among accounts with `db_storage/message/biz_message_0.db`. It does not require a
+`wxid_` prefix. `WECHAT_LINUX_CONTAINER_WX_USER_DIR` optionally overrides discovery
+for a nonstandard layout or a specific account; its value is the container path
+above `db_storage`. Unset/empty enables discovery; remove stale overrides rather
+than asking users to configure account paths for normal deployments.
+`WECHAT_LINUX_CONTAINER_KEYS_FILE` overrides the key JSON path inside the container
+(default `/home/wechat/.xwechat/wechat_keys.json`).
 These are environment variables, not `configure` fields. `OSBI_MP_WINDOW_HOURS`
 can set a positive integer catalog lookback; otherwise it is at least 24 h
 (interval-based lookback includes a 2 h overlap). Catalog reuse is fixed at

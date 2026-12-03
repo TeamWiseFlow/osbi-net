@@ -194,8 +194,24 @@ capture/manual-wait steps. Use the management skill for complex workflows.
 For WeChat public-account sources, enter exact account display names, one per
 line; their fixed entry is `https://mp.weixin.qq.com/`. The catalog hunter needs a
 separately provisioned, logged-in wechat-linux-container installation and its database/key access.
-`WECHAT_LINUX_CONTAINER_CONTAINER`, `WECHAT_LINUX_CONTAINER_WX_USER_DIR` and `WECHAT_LINUX_CONTAINER_KEYS_FILE` select that
-installation. The installer does not provide it. The hunter discovers article
+With the standard container, start it and log in to WeChat; no account path setup
+is needed. On each catalog scan, the client searches every account directory under
+`/home/wechat/Documents/xwechat_files` and the legacy
+`/home/wechat/.local/share/weixin/data` directory inside the container. Among
+accounts containing `db_storage/message/biz_message_0.db`, it selects the one with
+the newest message-directory modification time; account names need not start with
+`wxid_`. If none is found, the scan reports a login/database-access error and can
+be retried after login.
+
+`WECHAT_LINUX_CONTAINER_WX_USER_DIR` is an optional override for a nonstandard
+layout or a specific account; set it to the container path **above `db_storage`**.
+An explicit scanner `user_dir` argument takes precedence over this variable;
+an unset or empty variable enables automatic discovery. A nonempty override is
+used as given, so remove an obsolete value to restore discovery.
+`WECHAT_LINUX_CONTAINER_CONTAINER` overrides the Docker name (default
+`wechat-linux-container`), and `WECHAT_LINUX_CONTAINER_KEYS_FILE` overrides the
+key JSON path (default `/home/wechat/.xwechat/wechat_keys.json`). The installer
+does not provide the WeChat environment. The hunter discovers article
 URLs and the browser captures article bodies; programmable steps are not used
 for this source type.
 
