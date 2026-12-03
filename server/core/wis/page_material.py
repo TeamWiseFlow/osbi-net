@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 
 SCHEMA_VERSION = 'snapshot-index/v2'
 PageMaterial = dict
+RELEVANCE_MAX_CHARS = 12000
+RELEVANCE_MAX_LINKS = 50
 
 _DATE_PATTERN = re.compile(r'(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})')
 
@@ -119,15 +121,16 @@ def empty_material(url, status, *, error=None):
                           'error': error})
 
 
-def relevance_batches(payload, max_chars=12000):
-    """Bound small-model input without fragmenting an extraction-ready block."""
+def relevance_batches(payload, max_chars=RELEVANCE_MAX_CHARS, max_links=RELEVANCE_MAX_LINKS):
+    """Bound text size and link count without splitting original blocks."""
     base = {'title': payload.get('title', ''), 'blocks': [], 'links': []}
     current = copy.deepcopy(base)
     size = len(json.dumps(base, ensure_ascii=False))
     for kind in ('blocks', 'links'):
         for item in payload[kind]:
             length = len(json.dumps(item, ensure_ascii=False))
-            if size + length > max_chars and (current['blocks'] or current['links']):
+            if ((size + length > max_chars or (kind == 'links' and len(current['links']) >= max_links))
+                    and (current['blocks'] or current['links'])):
                 yield current
                 current = copy.deepcopy(base)
                 size = len(json.dumps(base, ensure_ascii=False))

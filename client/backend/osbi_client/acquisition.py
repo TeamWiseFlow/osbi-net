@@ -13,7 +13,7 @@ from osbi_contracts.urls import canonical_url
 from hunters import hunter_for
 from .browser import BrowserError
 from .domain_policy import base_domain, page_capacity, DOMAIN_GAP_MS, RETRY_DELAYS_MS, WECHAT_DOMAIN
-from .material_urls import forbidden_url
+from .material_urls import attachment_url, forbidden_url
 from .models import ClientConfig, Source
 
 RUN_TIMEOUT_SECONDS = 3 * 3600
@@ -112,7 +112,7 @@ class Acquisition:
             key = canonical_url(url)
             if key in aliases or key in {canonical_url(u) for u in visited}:
                 continue
-            if url != source.url and forbidden_url(url, config.forbiddenDomains):
+            if attachment_url(url) or (url != source.url and forbidden_url(url, config.forbiddenDomains)):
                 self.drop_url(row["id"], url)
                 continue
             if self.state.one("SELECT 1 FROM acquisition_pages WHERE run_id=? AND url_key=?", (row["id"], key)):
@@ -420,6 +420,13 @@ class Acquisition:
         failure_cached = False
         self.state.execute("UPDATE acquisition_pages SET generation=? WHERE id=?", (epoch, page_id))
         try:
+            # Persisted page jobs may predate the attachment admission rule.
+            if page['kind'] == 'page' and attachment_url(page['url']):
+                self.drop_url(run_id, page['url'])
+                self.state.execute("UPDATE acquisition_pages SET state='done',prompt='',error='' WHERE id=?", (page_id,))
+                self.state.event('attachment_skipped', '已跳过附件链接', run_id=run_id,
+                                 details={'url': page['url']})
+                return
             if page["kind"] == "discovery":
                 await self.discover(run, source, config)
                 current = self.state.one("SELECT state FROM runs WHERE id=?", (run_id,))

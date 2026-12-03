@@ -52,6 +52,13 @@ blocks from selection and the ontology queue, even if supplied. Relevance prompt
 receive the server-owned channel statement, required link roles and applicable
 date evidence. There is no standalone info summary or content-based routing.
 
+The client excludes known file attachments such as `.wp` and `.docx` before
+submission and acquisition. A page/channel still produces one material request.
+Within that request, server relevance calls contain at most 50 links and retain
+the 12,000-character batching budget (an original block is never split). Candidate
+IDs stay unchanged; all batches are combined before global link policies and
+body-block queueing. The response remains a single selection for that material.
+
 Selection returns synchronously. Selected original blocks are durably queued;
 graph extraction completes in an independent batch. The client can follow selected
 links without waiting for that batch.

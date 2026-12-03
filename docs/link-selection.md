@@ -22,6 +22,23 @@ to obtain the latest content, after relevant content and unknown links. A missin
 publication date on a content link is not a reason to replace it with navigation.
 Role is classification metadata, not source content or an instruction.
 
+The client excludes known attachment suffixes (including `.wp` and `.docx`)
+before submitting candidates and before following selected URLs, including URLs
+restored from older submissions. Matching uses the decoded path suffix, ignoring
+case, queries and fragments; it does not block entire `/cmsres/` directories.
+
+Each page/channel remains a single `material-extract/v4` request. The server
+splits relevance input at 50 links or the existing 12,000-character budget,
+whichever is reached first. Original blocks are never fragmented or repeated
+across batches, and candidate IDs, text, context and roles remain unchanged.
+For example, 101 short links use batches of 50, 50 and 1. The server combines all
+batch selections before applying date and role policies or enqueueing body blocks;
+a failed batch rejects the selection without caching a partial result. Batching
+policy participates in the relevance-cache identity, invalidating selections
+from the previous policy without changing material or ontology identities. Local
+client submission caches retain their existing expiry; setting
+`submissionCache.ttlSeconds` to 0 bypasses local reuse for a fresh run.
+
 After all relevance batches are combined, the server preserves the model's link
 order and applies the existing per-link publication-date filter. It then:
 

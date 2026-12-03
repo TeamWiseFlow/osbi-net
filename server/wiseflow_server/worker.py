@@ -9,7 +9,7 @@ import logging
 import time
 import uuid
 
-from core.wis.page_material import relevance_batches
+from core.wis.page_material import RELEVANCE_MAX_CHARS, RELEVANCE_MAX_LINKS, relevance_batches
 from llm_client import observe_usage
 from .llmuse import relevance_prompt_fingerprint, select_relevance
 from .link_publication_date import link_date_rejection
@@ -162,7 +162,8 @@ class ExtractionService:
         identity = ['relevance/v4', channel.id, channel.statement_fingerprint,
                     channel.rules_fingerprint, window, request.mode, identity_payload,
                     self.settings.selected_model, self.settings.fallback_model,
-                    relevance_prompt_fingerprint(window, request.mode == 'only_link')]
+                    relevance_prompt_fingerprint(window, request.mode == 'only_link'),
+                    ['relevance-batches/v2', RELEVANCE_MAX_CHARS, RELEVANCE_MAX_LINKS]]
         block_publication = None
         if window:
             if publication is not None:

@@ -12,6 +12,7 @@ from hunters.wx_mp import MpScanError
 from .browser import Browser, BrowserError
 from .state import State
 from .cache import LocalCache
+from .material_urls import forbidden_url
 from .server_client import request, ServerError
 
 logger = logging.getLogger(__name__)
@@ -276,10 +277,15 @@ class Daemon:
         if valid_meta["mediaPending"]:
             self.state.event("media_pending", "正文图片尚未识别，本次仅提交可用文字", run_id=run_id, level="warning")
         links = []
-        for link in material["links"][:200]:
-            record = {**link, "url": material["localMaps"]["urls"][link["id"]],
+        for link in material["links"]:
+            link_url = material["localMaps"]["urls"][link["id"]]
+            if forbidden_url(link_url, config.forbiddenDomains):
+                continue
+            record = {**link, "url": link_url,
                       "role": link.get("role") or "unknown"}
             links.append(record)
+            if len(links) == 200:
+                break
         client_id = self.state.one("SELECT client_id FROM identity")["client_id"]
         url_map = {link["id"]: link["url"] for link in links}
         remote_ids = {"blockIds": [b["id"] for b in material["blocks"][:64]],

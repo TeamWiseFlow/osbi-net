@@ -278,6 +278,15 @@ result. Both queues are durable. These controls are available in **Sources →
 Collection preferences**. The old `headless` configuration field is accepted for
 upgrades but normalized to automatic mode management.
 
+The client skips known file links such as `.wp`, `.docx`, PDF, Office documents,
+archives, images and media before submission or browser navigation. Suffix checks
+use the decoded URL path, ignoring case, queries and fragments; `/cmsres/` HTML
+pages remain eligible. No `forbiddenDomains` entry is needed for these file types.
+Each page/channel is still submitted as one material. The server selects links in
+batches of at most 50, with the text-size limit able to make batches smaller, then
+returns one combined selection. Existing local submission-cache entries keep
+their expiry; set `submissionCache.ttlSeconds` to 0 to bypass them for a fresh run.
+
 In **Sources → Shared server**, **Selection read timeout / seconds** controls
 only the synchronous material-extract response wait (`selectionReadTimeoutSeconds`,
 10–600, default 300). Existing configurations receive the new default automatically;
