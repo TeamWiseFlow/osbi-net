@@ -16,13 +16,39 @@ backend also generates and schedules TopNews/Weeklyreport, with delivery control
 by each task's targets and dry-run setting. Read `osbi-manage` for configuration
 and `osbi-query` for evidence and report preparation.
 
-## Ubuntu tarball installation
+## One-profile deployment (Web UI + Feishu)
 
-The [quick installer](../../README.md#quick-install-ubuntu-amd64) installs the
-locked DSH release from npm and the bundled Codes Feishu bridge. It creates
-`osbi-client.service` and `dsh-feishu.service` before copying the two skills into
-`~/.dsh/skills`, and enables/starts both units. The bridge runs DSH ACP children
-on demand. DSH is not included in the tarball and has no third user service.
+`deploy-dsh-feishu.sh` is the current deployment entry point. It replaces the
+old `dsh-web.service` + `acp` profile layout with **one** official DSH `web`
+profile and one `dsh-feishu.service`:
+
+```sh
+bash ~/osbi-net/client/scripts/deepseek-harness/deploy-dsh-feishu.sh
+```
+
+It stops/removes the existing `dsh-feishu.service`, installs DSH `0.2.2-rc.5`
+under `~/.local/share/dsh-feishu/dsh` (skipped when already present), repairs
+`~/.dsh/profiles/web` by adding `dsh-acp-app` while preserving its existing
+providers/model/UI settings, writes the managed `dsh-feishu.patch.yml` (Web host, unattended
+permission, ACP default-model route, OSBI MCP, steer sidecar), and installs the
+Codes bridge from AtomGit `feat/dsh` (or `--source <local-dir|git-url>`).
+
+Requirements: Ubuntu x86_64, Node >= 24.9, npm, git, user `systemctl --user`,
+and an OSBI venv at `<project>/.venv/bin/osbi-mcp`. The Web UI listens on
+`127.0.0.1:3080`; its tokenized URL is logged by the bridge (`[web]` lines in
+`journalctl --user -u dsh-feishu.service`). Add a provider/default model in the
+Web UI, restart the unit, then pick it in Feishu with `/model` (new sessions)
+or `/new` (existing chats keep their recorded model).
+
+npm packages are fetched from the Aliyun mirror `https://registry.npmmirror.com`
+(override with `NPM_REGISTRY`). `--source`, `--target`, `--dsh-home` and `--ref`
+override defaults; `--dry-run` only checks prerequisites. The script stops the bridge, so run it from a
+terminal, not from the Feishu session it hosts.
+
+## Ubuntu tarball installation (legacy)
+
+The tarball installer still uses the old two-service layout. For existing
+machines, run `deploy-dsh-feishu.sh` after upgrading the tarball to migrate.
 
 For the default installation, `bash ~/osbi-client/current/client/scripts/deepseek-harness/run.sh`
 opens the managed DSH Web profile for model setup. The bridge shares `~/.dsh`
