@@ -18,14 +18,18 @@ from collections import defaultdict
 import logging
 import re
 
-from .leader_rules import (LEADER_ACTIVITY_RE, is_national_leader,
+from .leader_rules import (LEADER_ACTIVITY_RE, has_target_locality, is_national_leader,
                            is_target_jurisdiction, is_target_leader_sentence)
+from . import shadow_relations as relation_rules
 from .shadow_relations import (
-    ACTION_LABELS, ORG_LABELS, POLICY_LABELS, SHANGHAI_HINTS,
+    ACTION_LABELS, ORG_LABELS, POLICY_LABELS,
     _action_implementers, _display_name, _norm, _similarity,
     _window_article_ids, build_relation_dossier,
 )
-from .shadow_snapshot import article_view
+from .shadow_snapshot import SnapshotService, article_view
+from .report_settings import ReportTopicRules
+from .report_topics import (article_excerpt, article_text, local_article_ids, matching_terms,
+                            subset_snapshot)
 from .weekly_history import COMMENTARY_FLAGS, classify_repeat
 
 logger = logging.getLogger(__name__)
@@ -49,7 +53,7 @@ LEADER_SCORE_BOOST = 300
 NON_TARGET_LEADER_PENALTY = 300
 LEADER_EDGE_PREDICATES = {'参与', '前往', '考察', '强调'}
 PROVINCE_LABELS = {
-    '北京': '北京市', '天津': '天津市', '重庆': '重庆市', '河北': '河北省',
+    '北京': '北京市', '天津': '天津市', '上海': '上海市', '重庆': '重庆市', '河北': '河北省',
     '山西': '山西省', '内蒙古': '内蒙古自治区', '辽宁': '辽宁省', '吉林': '吉林省',
     '黑龙江': '黑龙江省', '江苏': '江苏省', '浙江': '浙江省', '安徽': '安徽省',
     '福建': '福建省', '江西': '江西省', '山东': '山东省', '河南': '河南省',
@@ -145,7 +149,7 @@ def _proximity(snapshot, node: dict, article_ids: set) -> int:
         article = snapshot.articles.get(article_id)
         if article:
             texts.extend([article.get('title', ''), article.get('publisher', '')])
-    return 2 if any(hint in ' '.join(texts) for hint in SHANGHAI_HINTS) else 0
+    return 2 if any(hint in ' '.join(texts) for hint in relation_rules.TERRITORY_HINTS) else 0
 
 
 def _clean_raw(text: str) -> str:
@@ -171,18 +175,14 @@ def _leader_text(snapshot, article_ids, limit_per_article: int = 1200) -> str:
 
 
 def _location_from_text(text: str) -> str:
-    if '静安' in text:
-        return '上海市静安区'
     for name, label in PROVINCE_LABELS.items():
         if name in text:
             return label
-    if '上海' in text:
-        return '上海市'
     return ''
 
 
 def _detect_location(snapshot, node: dict, article_ids) -> str:
-    """标题/来源优先，正文兜底；避免外地稿因正文提到上海而误标上海。"""
+    """Prefer titles and publishers to incidental locations in the body."""
     primary = [node.get('name', '')]
     raw = []
     for article_id in list(article_ids)[:2]:
@@ -213,7 +213,7 @@ def _leader_person_uris(snapshot) -> set:
 
 
 def _leader_detail(snapshot, node: dict, article_ids, leader_persons: set) -> dict:
-    """Concrete Shanghai/Jing'an leader evidence for one hotspot node."""
+    """Concrete leader evidence from the configured locality for one hotspot."""
     text = node.get('name', '') + ' ' + _leader_text(snapshot, article_ids)
     snippets = []
     if node.get('label') in LEADER_TEXT_LABELS:
@@ -238,7 +238,9 @@ def _leader_detail(snapshot, node: dict, article_ids, leader_persons: set) -> di
 
 def _is_non_target_leader(snapshot, node: dict, article_ids,
                           leader_persons: set) -> bool:
-    """Leader-like activity that is not clearly Shanghai city / Jing'an."""
+    """Leader activity outside the configured locality."""
+    if not has_target_locality():
+        return False
     detail = _leader_detail(snapshot, node, article_ids, leader_persons)
     if detail['snippets'] or detail['names']:
         return False
@@ -317,12 +319,14 @@ def _economy_relevance(item: dict, snapshot=None) -> tuple[int, list[str]]:
              + _hint_score(body, ECONOMY_NOISE_HINTS))
     primary = f'{title} {publisher} {entities}'
     local = (ECONOMY_LOCAL_BOOST
-             if any(hint in primary for hint in SHANGHAI_HINTS)
-             else (2 if any(hint in body for hint in SHANGHAI_HINTS) else 0))
+             if any(hint in primary for hint in relation_rules.TERRITORY_HINTS)
+             else (2 if any(hint in body for hint in relation_rules.TERRITORY_HINTS) else 0))
     other_region = (ECONOMY_OTHER_REGION_PENALTY
                     if any(region in primary for region in PROVINCE_LABELS)
                     else (2 if any(region in body for region in PROVINCE_LABELS)
                           else 0))
+    if not relation_rules.TERRITORY_HINTS or local:
+        other_region = 0
     flags = set(item.get('qualityFlags') or [])
     quality_penalty = (3 if 'report' in flags else 0)
     quality_penalty += (2 if 'commentary' in flags else 0)
@@ -362,7 +366,7 @@ def _format_economy_brief(rows: list) -> str:
     lines.append(
         '写作要求：只写与居民生活、就业、消费、社区商业、中小微企业和基层经济工作'
         '相关的内容；不要写A股/港股行情、个股分红、回购、基金净值等资本市场内容；'
-        '非上海/全国性政策第一次出现时写清适用范围；每个小节最后落到临汾路街道的启示。'
+        '政策第一次出现时写清适用范围；每个小节最后说明对本单位工作的启示。'
         '不要使用字段式小标题或表格，不要写“材料未提供……”之类占位说明。')
     return '\n'.join(lines)
 
@@ -417,8 +421,8 @@ def _dedupe_hotspots(rows: list) -> list:
 
 
 def _localize_name(name: str, location: str) -> str:
-    """把外地材料里的“全市/我市/全区”补成明确省市，避免误读为上海。"""
-    if not location or location in ('上海市', '上海市静安区'):
+    """Expand ambiguous city/district prefixes using the detected location."""
+    if not location:
         return name
     for prefix in ('全市', '我市', '全区', '我区'):
         if name.startswith(prefix):
@@ -449,9 +453,9 @@ def _format_action_brief(hotspots: list) -> str:
                 lines.append('   领导：' + '、'.join(detail['names']))
             for snippet in detail.get('snippets', []):
                 lines.append('   领导活动原文：' + snippet)
-            lines.append('   权重：上海市/静安区领导调研、考察或讲话类信息，权重最高。')
+            lines.append('   权重：已配置属地的领导调研、考察或讲话类信息，权重最高。')
         elif hotspot.get('nonTarget'):
-            lines.append('   降权：非上海市/静安区领导活动，或领导属地不明确。')
+            lines.append('   降权：非已配置属地的领导活动，或领导属地不明确。')
         if hotspot['units']:
             lines.append('   实施/参与单位：' + '、'.join(hotspot['units'][:6]))
         if hotspot['groups']:
@@ -467,7 +471,7 @@ def _format_action_brief(hotspots: list) -> str:
         '写作要求：用连贯的段落写这些热点，重点表现其关系网络的广度（谁在实施、'
         '对接了什么政策和行动），不必追溯政策沿革；不要使用字段式小标题或表格，'
         '不要写“材料未提供……”之类占位说明。'
-        '如果地域不是上海市/静安区，正文第一次出现时必须写清省市全称（如“重庆市”），'
+        '正文第一次出现时必须写清材料所属省市全称（如“重庆市”），'
         '不能只写“全市/全区/我市/我区”；引用原文“全市”时补全为“重庆市全市”'
         '或改写为“重庆市”。')
     return '\n'.join(lines)
@@ -593,7 +597,7 @@ def _chain_proximity(snapshot, chain: dict) -> int:
             texts.extend([entity.get('name', ''), entity.get('region') or ''])
             for article in item['evidence'].get('articles', []):
                 texts.extend([article.get('title', ''), article.get('publisher', '')])
-    score = 3 if any(hint in ' '.join(texts) for hint in SHANGHAI_HINTS) else 0
+    score = 3 if any(hint in ' '.join(texts) for hint in relation_rules.TERRITORY_HINTS) else 0
     if chain['policy']['label'] in {'市级政策', '区级政策', '街镇级政策'}:
         score += 2
     return score
@@ -692,7 +696,7 @@ def _format_policy_brief(focuses: list) -> str:
                              '、'.join(_display_name(item['entity']['name'])
                                        for item in actions[:4]))
         if focus.get('leader'):
-            lines.append('   权重：上海市/静安区领导讲话/强调类信息，权重最高。')
+            lines.append('   权重：已配置属地的领导讲话/强调类信息，权重最高。')
         emphases = []
         for chain in focus.get('chains', []):
             for item in chain.get('emphasis', [])[:2]:
@@ -759,12 +763,99 @@ def _policy_focus(services, relation_dossier: dict, board: str,
                 items=items, brief=_format_policy_brief(focuses))
 
 
+def _topic_focus(service, board: str, from_date: str, to_date: str,
+                 top_n: int, *, rules=None, local_rules=None, territory=(),
+                 priors=None) -> dict:
+    """Select whole articles by configured topic, independent of graph density."""
+    from datetime import date
+    rules = rules or ReportTopicRules()
+    snapshot = service.snapshot
+    window = _window_article_ids(snapshot, from_date, to_date)
+    if local_rules is not None:
+        if rules.active and not rules.inheritSectionKeywords:
+            local_rules = local_rules.model_copy(update={'keywords': []})
+        window &= local_article_ids(snapshot, local_rules)
+    rows, rejected = [], defaultdict(int)
+    for article in _board_articles(snapshot, board, window):
+        title = article.get('title', '')
+        body = article_text(snapshot, article)
+        text = title + '\n' + body
+        if 'digest' in set(article.get('qualityFlags', [])) | set(article.get('contentTypes', [])):
+            rejected['digest'] += 1
+            continue
+        title_hits = matching_terms(title, rules.focusKeywords)
+        body_hits = matching_terms(body, rules.focusKeywords)
+        topic_hits = matching_terms(text, rules.focusKeywords)
+        contexts = matching_terms(text, rules.focusContexts)
+        practices = matching_terms(text, rules.practiceKeywords)
+        noise = matching_terms(title if rules.noiseScope == 'title' else text, rules.noiseKeywords)
+        if noise:
+            rejected['noise'] += 1
+            continue
+        if rules.focusKeywords and (not topic_hits or
+                (rules.focusMatch == 'all' and len(topic_hits) != len(rules.focusKeywords))):
+            rejected['topic'] += 1
+            continue
+        if rules.focusContexts and not contexts:
+            rejected['context'] += 1
+            continue
+        if rules.practiceKeywords and not practices:
+            rejected['practice'] += 1
+            continue
+        if not (title.strip() and body.strip()):
+            rejected['empty_text'] += 1
+            continue
+        published = date.fromisoformat(article['publishedDate'])
+        end = date.fromisoformat(to_date) if to_date else published
+        start = date.fromisoformat(from_date) if from_date else end
+        recency = max(0, min(2, 2 * (published - start).days / max(1, (end - start).days)))
+        score = 3 * len(title_hits) + len(body_hits) + 2 * len(contexts) + 2 * len(practices) + recency
+        hotspot = dict(uri='article:' + article['articleId'], name=title, label='article',
+                       articleIds=[article['articleId']], edgeCount=len(article['edgeKeys']))
+        status, prior = classify_repeat(snapshot.articles, hotspot, priors or [])
+        if status == 'stale':
+            rejected['stale'] += 1
+            continue
+        if prior:
+            hotspot['priorReported'] = prior
+        item = article_view(snapshot, article, with_relations=True)
+        terms = rules.focusKeywords + rules.focusContexts + rules.practiceKeywords
+        item['excerpt'] = article_excerpt(body, title, terms)
+        item['topicHits'] = dict(title=title_hits, body=body_hits, context=contexts, practice=practices)
+        item['topicScore'] = score
+        local = min(2, len(matching_terms(title + ' ' + article.get('publisher', ''), territory)))
+        rows.append(dict(item=item, hotspot=hotspot, score=score, prior=prior,
+                         local=local, graph=min(len(article['edgeKeys']), 6)))
+    rows.sort(key=lambda row: (bool(row['prior']), -row['score'], -row['local'],
+                               -row['graph'], row['item']['articleId']))
+    selected = _dedupe_economy_rows(rows, top_n)
+    lines = ['【按本板块主题选出的原文材料；图谱关系仅作证据补充】']
+    for label, values in [('主题', rules.focusKeywords), ('场景', rules.focusContexts),
+                          ('具体做法', rules.practiceKeywords)]:
+        if values:
+            lines.append(label + '条件：' + '、'.join(values))
+    for index, row in enumerate(selected, 1):
+        item = row['item']
+        lines.append(f"{index}. {item['title']}（{item['publisher']}，{item['publishedDate']}）")
+        if row['prior']:
+            lines.append('跨周提示：只写本周新增材料中的进展，不复述此前内容。')
+    lines.append('仅写材料证实的具体做法和适用范围；没有实质性做法或主题不符时允许留空，不编造本地启示。')
+    selection = dict(candidates=len(window), eligible=len(rows), rejected=dict(rejected),
+                     selected=[dict(articleId=row['item']['articleId'], score=row['score'],
+                                    hits=row['item']['topicHits']) for row in selected])
+    logger.info('weekly topic selection: board=%s eligible=%s selected=%s rejected=%s',
+                board, len(rows), len(selected), dict(rejected))
+    return dict(type='topic', board=board, items=[row['item'] for row in selected],
+                hotspots=[row['hotspot'] for row in selected], brief='\n'.join(lines),
+                selection=selection)
+
+
 def select_weekly_focus(services, *, from_date: str, to_date: str,
                         boards=None, priors: list | None = None,
                         relation_dossier: dict | None = None,
                         action_min_edges: int = ACTION_MIN_EDGES,
                         top_n: int = FOCUS_TOP_N,
-                        board_views=None, selectors=None) -> dict:
+                        board_views=None, selectors=None, selection_log=None) -> dict:
     """Return ``{board: focus}`` for boards that have a qualifying focus."""
     if not isinstance(services, dict):
         services = {'policy': services}
@@ -782,7 +873,34 @@ def select_weekly_focus(services, *, from_date: str, to_date: str,
             'policy' if board in POLICY_BOARDS else None)
         board_top = view.topN if view else top_n
         board_edges = view.minEdges if view else action_min_edges
-        if selector == 'action':
+        topic_rules = getattr(view, 'topicRules', None)
+        service = _service_for(services, board)
+        if (topic_rules and topic_rules.active) or selector == 'evidence':
+            focus = _topic_focus(service, board, from_date, to_date, board_top,
+                                  rules=topic_rules,
+                                  local_rules=view.localRules if view else None,
+                                  territory=view.query.territoryPreference if view else (),
+                                  priors=priors)
+            if selection_log is not None:
+                selection_log[board] = focus['selection']
+            # Graph clues may enrich only the articles that passed topic ranking.
+            chosen = subset_snapshot(service.snapshot,
+                                     [item['articleId'] for item in focus['items']])
+            chosen_service = SnapshotService(chosen)
+            if focus['items'] and selector == 'action':
+                graph_focus = _action_focus(chosen_service, board, from_date, to_date,
+                                             board_edges, board_top, priors=priors)
+                if graph_focus['items']:
+                    focus['brief'] += '\n' + graph_focus['brief']
+            elif focus['items'] and selector == 'policy':
+                chosen_services = {board: chosen_service}
+                chains = build_relation_dossier(chosen_services, from_date=from_date,
+                                                 to_date=to_date, max_chains=60)
+                graph_focus = _policy_focus(chosen_services, chains, board,
+                                             from_date, to_date, board_top)
+                if graph_focus['items']:
+                    focus['brief'] += '\n' + graph_focus['brief']
+        elif selector == 'action':
             focus = _action_focus(_service_for(services, board), board,
                                   from_date, to_date, board_edges, board_top,
                                   priors=priors)
@@ -796,6 +914,9 @@ def select_weekly_focus(services, *, from_date: str, to_date: str,
             continue
         if focus.get('items'):
             focus['prompt'] = view.prompt if view else ''
+            focus['format'] = getattr(view, 'format', 'four-part')
+            if view and view.purpose:
+                focus['brief'] += '\n本板块关注点：' + view.purpose
             result[board] = focus
         else:
             logger.info('weekly board omitted: board=%s reason=no qualifying '

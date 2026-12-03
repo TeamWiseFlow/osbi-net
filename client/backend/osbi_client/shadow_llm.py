@@ -1,10 +1,8 @@
 """Local-model chat client for shadow report editing/writing.
 
-Production shadow pipelines use xin_local on the local xinference endpoint
-(http://127.0.0.1:9997/v1, OpenAI-compatible, no auth). The client config
-``reportLlm`` section mirrors that default; remote HTTPS endpoints may carry
-their own key. Every caller must degrade to deterministic selection/formatting
-when the model is unavailable — a report run never fails on LLM errors.
+The client config ``reportLlm`` section supplies the endpoint and model;
+remote HTTPS endpoints carry their own key. Every caller must degrade to
+deterministic selection/formatting when the model is unavailable.
 """
 from __future__ import annotations
 
@@ -15,8 +13,6 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BASE = 'http://127.0.0.1:9997/v1'
-DEFAULT_MODEL = 'xin_local'
 LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '::1'}
 
 
@@ -25,7 +21,7 @@ class LlmError(RuntimeError):
 
 
 class ReportLlm:
-    def __init__(self, base_url: str = DEFAULT_BASE, model: str = DEFAULT_MODEL,
+    def __init__(self, base_url: str, model: str,
                  api_key: str = '', timeout: int = 240):
         self.base_url = base_url.rstrip('/')
         self.model = model
@@ -35,7 +31,7 @@ class ReportLlm:
     @classmethod
     def from_config(cls, config) -> 'ReportLlm | None':
         settings = getattr(config, 'reportLlm', None)
-        if settings is None or not settings.enabled:
+        if settings is None or not settings.enabled or not settings.baseUrl or not settings.model:
             return None
         parsed = urlsplit(settings.baseUrl)
         local = parsed.hostname in LOOPBACK_HOSTS

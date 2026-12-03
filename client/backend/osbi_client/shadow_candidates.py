@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 import re
 
-from .leader_rules import (KNOWN_NATIONAL_LEADERS, is_national_leader,
+from .leader_rules import (KNOWN_NATIONAL_LEADERS, has_target_locality, is_national_leader,
                            is_non_target_leader, is_target_leader,
                            locality_tier, target_leader_snippet)
 from .publisher_penalty import publisher_key
@@ -42,7 +42,7 @@ EVENT_LABELS = {'会议论坛', '事件', '调研视察', '行动事项', '市�
 GENERIC_EVENT_NAMES = {'会议', '活动', '工作', '调研', '考察', '座谈会',
                        '推进会', '发布会', '启动仪式', '揭牌仪式', '论坛',
                        '大会', '培训', '竞赛', '评选', '总结', '部署'}
-GENERIC_ENTITY_NAMES = {'上海市', '静安区', '中国', '国家', '政府', '社区',
+GENERIC_ENTITY_NAMES = {'中国', '国家', '政府', '社区',
                         '街道', '居民', '基层治理', '社会治理', '基层党建',
                         '社区治理', '经济动态', '数字社区', '政策速递',
                         '高质量发展', '新质生产力', '工作', '建设', '发展',
@@ -59,7 +59,7 @@ DEFAULT_LOCALITY_SCORE = dict(LOCALITY_SCORE)
 
 def configure_rules(*, generic_entity_names=None, locality_score=None,
                     leader_boost=None, non_target_penalty=None):
-    """Apply node-level report rules; defaults reproduce the Shanghai preset."""
+    """Apply node-level report rules; locality comes from client configuration."""
     global GENERIC_ENTITY_NAMES, LOCALITY_SCORE, LEADER_SCORE_BOOST, NON_TARGET_LEADER_PENALTY
     if generic_entity_names is not None:
         GENERIC_ENTITY_NAMES = set(generic_entity_names)
@@ -106,7 +106,7 @@ def _leader_snippet(item: dict, limit: int = 160) -> str:
 
 
 def _is_leader_item(item: dict) -> bool:
-    """Shanghai city / Jing'an district leader visit or speech signal."""
+    """Configured city or district leader visit or speech signal."""
     return is_target_leader(_leader_text(item))
 
 
@@ -115,6 +115,8 @@ def _is_non_target_leader_item(item: dict) -> bool:
 
     National / central leader activity is neutral: neither boosted nor excluded.
     """
+    if not has_target_locality():
+        return False
     text = _leader_text(item)
     if is_target_leader(text) or is_national_leader(text):
         return False

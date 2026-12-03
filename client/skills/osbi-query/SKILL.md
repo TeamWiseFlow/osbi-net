@@ -143,8 +143,8 @@ Local Jev `on` does not bypass global enable switches.
 
 If selection needs semantic relevance beyond literal filters, retrieve evidence
 pages and assess originals locally. Publication-date ordering does not establish
-topical relevance. Default Shanghai/Jing'an rules are a configurable preset, not
-a universal classifier for every jurisdiction/schema.
+topical relevance. Jurisdiction names start empty; configure local report rules
+for the actual jurisdiction and schema before relying on locality ranking.
 
 For weekly writing, omit stale repeats. Put progress topics after fresh topics,
 state this week's delta, and cite new evidence rather than retelling an old

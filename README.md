@@ -82,8 +82,9 @@ and interval `0` means manual only. Source capture and report generation are
 separate schedules.
 
 TopNews and Weeklyreport run manually or on their own schedules. Configure your
-local writing model in Query settings; the default is `xin_local` at
-`http://127.0.0.1:9997/v1`. The installer does not install a model server. Model
+local writing model in Query settings; its endpoint and model name start empty,
+and it is disabled until configured. Fresh report profiles have no sections or task
+boards. The installer does not install a model server. Model
 failure falls back to deterministic formatting. Outputs are saved locally even
 in dry-run mode. Actual delivery requires configured, enabled targets and dry-run
 off: wechat-linux-container supports text, Awada supports text/files, and WeCom webhooks remain

@@ -340,7 +340,7 @@ async function queryPage(version) {
   const reportEnabled = el("input", { type: "checkbox" }); reportEnabled.checked = config.reportLlm.enabled;
   const reportUrl = el("input", { type: "url", value: config.reportLlm.baseUrl });
   const reportModelInput = el("input", { value: config.reportLlm.model });
-  const reportKey = el("input", { type: "text", autocomplete: "off", style: "-webkit-text-security: disc", placeholder: config.reportLlm.keyConfigured ? t("Configured · ending {suffix}; leave blank to keep", { suffix: config.reportLlm.keySuffix }) : t("Local xin_local needs no key; remote endpoints do") });
+  const reportKey = el("input", { type: "text", autocomplete: "off", style: "-webkit-text-security: disc", placeholder: config.reportLlm.keyConfigured ? t("Configured · ending {suffix}; leave blank to keep", { suffix: config.reportLlm.keySuffix }) : t("Loopback endpoints may omit a key; remote endpoints require one") });
   const reportTimeout = el("input", { type: "number", min: 10, max: 600, value: config.reportLlm.timeoutSeconds });
   const queryScope = el("select", {}, el("option", { value: "all" }, t("Contributions from all nodes")), el("option", { value: "own" }, t("Only this node’s sources")));
   queryScope.value = config.queryDefaults?.sourceScope || "all";
@@ -355,7 +355,7 @@ async function queryPage(version) {
     try {
       const result = await api("config", { method: "PATCH", body: JSON.stringify(buildUpdate()) });
       i18n.property(jevKey, "placeholder", result.jev.keyConfigured ? t("Configured · ending {suffix}; leave blank to keep", { suffix: result.jev.keySuffix }) : t("Separate Jev key"));
-      i18n.property(reportKey, "placeholder", result.reportLlm.keyConfigured ? t("Configured · ending {suffix}; leave blank to keep", { suffix: result.reportLlm.keySuffix }) : t("Local xin_local needs no key; remote endpoints do"));
+      i18n.property(reportKey, "placeholder", result.reportLlm.keyConfigured ? t("Configured · ending {suffix}; leave blank to keep", { suffix: result.reportLlm.keySuffix }) : t("Loopback endpoints may omit a key; remote endpoints require one"));
       toast(t("Query settings saved")); if (onSuccess) onSuccess();
     } catch (e) { toast(e.message); }
     finally { button.disabled = false; }
@@ -380,8 +380,8 @@ async function queryPage(version) {
       field(t("Jev service URL"), jevUrl), field(t("Model"), jevModel), field("Jev Key", jevKey, t("Stored locally, never sent to the shared server.")),
       field(t("Minimum discard confidence"), jevConfidence, t("Keep material when confidence is low or the service is unavailable."), true))),
     el("section", { class: "card form-card" }, titlebar(t("03 · Local report/query model"), [el("label", { class: "jev-switch" }, reportEnabled, el("span", {}, t("Enable local model"))), saveReport]), el("div", { class: "form-body form-grid" },
-      field(t("Service URL"), reportUrl, t("Default: local xinference at http://127.0.0.1:9997/v1.")),
-      field(t("Model"), reportModelInput, t("Default: xin_local, shared by TopNews editing, Weeklyreport writing and local queries.")),
+      field(t("Service URL"), reportUrl, t("Enter your OpenAI-compatible service URL before enabling the model.")),
+      field(t("Model"), reportModelInput, t("Enter a model available on your service. Shared by TopNews, Weeklyreport and local queries.")),
       field("API Key", reportKey, t("No key needed locally; remote HTTPS endpoints need a key, stored on this client.")),
       field(t("Timeout / seconds"), reportTimeout, t("Per-call timeout. Model failures fall back to deterministic selection and formatting."), true))));
 }
@@ -490,8 +490,33 @@ async function tasksPage(version) {
       field(t("Query scope"), scope, t("inherit uses the section setting, then the global query scope.")),
       field(t("Item count"), bindValue(board, "topN", el("input", { type: "number", min: 1, max: 20, value: board.topN }), Number)),
       field(t("Minimum relationship edges"), bindValue(board, "minEdges", el("input", { type: "number", min: 1, max: 100, value: board.minEdges }), Number)),
+      field(t("Selection intent"), bindValue(board, "purpose", el("textarea", {}, board.purpose || "")), t("Describe useful material for this board. Keyword rules remain literal filters."), true),
       field(t("System prompt override"), bindValue(board, "prompt", el("textarea", {}, board.prompt || "")), t("Replaces the default system prompt. Leave blank for built-in defaults. Supports {top_n}/{board}/{locality_rules}."), true)];
-    if (task !== "topnews") fields.splice(1, 0, field(t("Selection method"), selector, t("Weekly uses action/policy selection; evidence retrieves original text.")));
+    if (task !== "topnews") {
+      fields.splice(1, 0, field(t("Selection method"), selector, t("Weekly uses action/policy selection; evidence retrieves original text.")));
+      const rules = board.topicRules ||= { focusKeywords: [], focusMatch: "any", focusContexts: [], practiceKeywords: [], noiseKeywords: [], noiseScope: "title" };
+      const termsInput = key => bindValue(rules, key, el("textarea", {}, (rules[key] || []).join(", ")), splitList);
+      const match = el("select", {}, el("option", { value: "any" }, t("Any topic term")), el("option", { value: "all" }, t("All topic terms")));
+      match.value = rules.focusMatch || "any";
+      match.addEventListener("change", () => rules.focusMatch = match.value);
+      const noiseScope = el("select", {}, el("option", { value: "title" }, t("Title only")), el("option", { value: "all" }, t("Title and returned evidence")));
+      noiseScope.value = rules.noiseScope || "title";
+      noiseScope.addEventListener("change", () => rules.noiseScope = noiseScope.value);
+      const inheritKeywords = el("input", { type: "checkbox" });
+      inheritKeywords.checked = rules.inheritSectionKeywords === true;
+      inheritKeywords.addEventListener("change", () => rules.inheritSectionKeywords = inheritKeywords.checked);
+      const format = el("select", {}, el("option", { value: "four-part" }, t("Four-part practice brief")), el("option", { value: "prose" }, t("Analytical prose")));
+      format.value = board.format || "four-part";
+      format.addEventListener("change", () => board.format = format.value);
+      fields.splice(-2, 0,
+        field(t("Weekly topic terms"), termsInput("focusKeywords"), t("Weekly only. Match the chosen topic group before graph selection; blank adds no topic condition."), true),
+        field(t("Topic matching"), match),
+        field(t("Keep section include keywords"), inheritKeywords, t("Topic rules replace the section include terms for this weekly board by default. Section exclusions still apply; TopNews keeps its own settings.")),
+        field(t("Required scenario terms"), termsInput("focusContexts"), t("Optional AND group: at least one scenario term must also match.")),
+        field(t("Required practice terms"), termsInput("practiceKeywords"), t("Optional AND group for concrete practices. Weak graph structure is allowed.")),
+        field(t("Excluded topic terms"), termsInput("noiseKeywords"), t("Explicit hard exclusions for this weekly board. Choose the scope carefully.")),
+        field(t("Exclusion scope"), noiseScope), field(t("Weekly writing format"), format));
+    }
     return el("div", { class: "source-card" },
       el("div", { class: "row" }, el("strong", {}, t("Board {number}", { number: index + 1 })), el("button", { class: "small danger", onclick: remove }, t("Remove"))),
       el("div", { class: "form-grid" }, ...fields)
@@ -531,7 +556,7 @@ async function tasksPage(version) {
     taskPrompt.addEventListener("input", () => task.prompt = taskPrompt.value);
     const sendFileBox = taskName === "weeklyreport" ? el("input", { type: "checkbox" }) : null;
     const docxFilename = taskName === "weeklyreport" ? el("input", {
-      value: task.docxFilename ?? "基层工作动态回顾与热点展望_图谱版", placeholder: "Weeklyreport",
+      value: task.docxFilename ?? "基层工作动态回顾与热点展望", placeholder: "Weeklyreport",
       "oninput": event => task.docxFilename = event.target.value,
     }) : null;
     if (sendFileBox) {
@@ -553,7 +578,7 @@ async function tasksPage(version) {
       el("div", { class: "form-body" }, el("div", { class: "form-grid" }, field(t("Delivery time"), timeInput, "HH:MM"), field(t("Weekday"), weekday, t("Select one weekday for a weekly task, or Every day for a daily task.")), field(t("Time zone"), timezone),
         ...(sendFileBox ? [field(t("Document delivery"), el("label", { class: "jev-switch" }, sendFileBox, el("span", {}, t("Send DOCX file"))), t("Also send DOCX outside dry-run. wechat-linux-container reports file_not_supported; Awada supports files."))] : []),
         ...(docxFilename ? [field(t("DOCX filename"), docxFilename, t("Base name only. _YYYYMMDD.docx is appended automatically; Markdown and digest filenames stay the same."))] : []),
-        field(taskName === "topnews" ? t("Do you Know fact selection prompt") : t("Analysis/digest prompt"), taskPrompt, t("Replaces the default task prompt. Leave blank for built-in defaults."), true)),
+        field(taskName === "topnews" ? t("Do you Know fact selection prompt") : t("Analysis/digest prompt"), taskPrompt, taskName === "topnews" ? t("Replaces the default task prompt. Leave blank for built-in defaults.") : t("Overrides the combined writing prompt after board drafts. Return <relations>, <analysis> and <digest> tags. Blank uses the built-in prompt. The digest is saved as TXT and used in messages; it is excluded from Markdown and DOCX."), true)),
         el("div", { class: "task-group" },
           el("div", { class: "task-group-title" }, el("h3", {}, t("Delivery targets"))),
           targets),
@@ -571,13 +596,13 @@ async function tasksPage(version) {
       el("section", { class: "card form-card" }, titlebar(t("Profile"), []), el("div", { class: "form-grid" },
         field(t("Profile ID"), bindValue(profile, "id", el("input", { value: profile.id }))), field(t("Profile name"), bindValue(profile, "name", el("input", { value: profile.name })))),
         el("p", { class: "hint" }, t("A profile combines shared sections and two tasks. All settings stay on this client."))),
-      el("section", { class: "card form-card" }, titlebar(t("Sections · Shared templates"), [el("button", { class: "small", onclick: () => { profile.sections.push({ id: nextId(profile.sections, "section-"), title: String(t("New section")), channels: (state.channels || []).slice(0, 1).map(c => c.id), query: { text: "", entityUris: [], contentTypes: [], territoryPreference: structuredClone(profile.sections[0]?.query?.territoryPreference || []), territoryMode: "prefer", sourceScope: "inherit" }, localRules: { keywords: [], excludeKeywords: [], leaderBoost: true, localityPenalty: true, jev: "inherit" } }); render(); } }, t("+ Add section")), sectionSave]), el("div", { class: "form-body" }, el("p", { class: "hint" }, t("Sections define shared channels, queries, locality preferences and local filters. Task boards reference sections and override item counts and prompts without changing the section.")), ...profile.sections.map((section, index) => sectionCard(section, index, () => { profile.sections.splice(index, 1); render(); })))),
+      el("section", { class: "card form-card" }, titlebar(t("Sections · Shared templates"), [el("button", { class: "small", onclick: () => { profile.sections.push({ id: nextId(profile.sections, "section-"), title: "", channels: [], query: { text: "", entityUris: [], contentTypes: [], territoryPreference: [], territoryMode: "prefer", sourceScope: "inherit" }, localRules: { keywords: [], excludeKeywords: [], leaderBoost: true, localityPenalty: true, jev: "inherit" } }); render(); } }, t("+ Add section")), sectionSave]), el("div", { class: "form-body" }, el("p", { class: "hint" }, t("Sections define shared channels, queries, locality preferences and local filters. Task boards reference sections and override item counts and prompts without changing the section.")), ...profile.sections.map((section, index) => sectionCard(section, index, () => { profile.sections.splice(index, 1); render(); })))),
       taskCard("topnews", t("TopNews · Do you Know")),
       taskCard("weeklyreport", t("Weeklyreport · Weekly insights")),
       el("section", { class: "card form-card" }, titlebar(t("Output copy"), [outputSave]), el("div", { class: "form-body form-grid" },
         field(t("TopNews introduction"), bindValue(nodeRules, "topnewsShout", el("input", { value: nodeRules.topnewsShout || "" })), t("Shown after the date, e.g. your daily briefing…")),
         field(t("TopNews closing text"), bindValue(nodeRules, "topnewsSuffix", el("textarea", {}, nodeRules.topnewsSuffix || "")), t("Appended to the end of the briefing."), true),
-        field(t("Weekly introduction template"), bindValue(nodeRules, "weeklyIntro", el("textarea", {}, nodeRules.weeklyIntro || "")), t("Supports {date} and {digest}; blank uses the built-in template."), true))),
+        field(t("Weekly introduction template"), bindValue(nodeRules, "weeklyIntro", el("textarea", {}, nodeRules.weeklyIntro || "")), t("Wraps the generated digest using {date} and {digest}; blank uses the built-in template."), true))),
       );
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => window.scrollTo(0, scroll));
   }

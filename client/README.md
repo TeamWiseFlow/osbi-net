@@ -348,9 +348,11 @@ per-channel ingestion counters. Evidence remains subject to server date gates.
 
 ## Configure Reports
 
-In **Query settings**, configure the local report model. The default endpoint is
-`http://127.0.0.1:9997/v1`, model `xin_local`; provide your own running service or
-configure a remote HTTPS model with its own key. The OSBI installer does not
+In **Query settings**, configure and enable the report model. It starts disabled,
+with an empty service URL and model name. Provide your own running local service or
+configure a remote HTTPS model with its own key. Image recognition in **Sources**
+also starts disabled with empty endpoint, primary, fallback and supplementary models.
+An enabled model requires a service URL and model name. The OSBI installer does not
 install a model server. This model is independent of server extraction models.
 Model failures fall back to deterministic selection/formatting and appear in output metadata.
 
@@ -364,9 +366,54 @@ In **Tasks**, each report profile has:
 
 A task board references a shared section and overrides task-specific choices;
 it does not rewrite the section. Configure interests using sections and prompts,
-not a server routing instruction. Built-in presets contain Chinese localities and
-section names; replace those values for your deployment. Switching UI language
-keeps those configured values intact.
+not a server routing instruction. A fresh profile has no sections or task boards,
+and both schedules are disabled until configured. New sections start with empty
+titles, channels, queries and locality preferences. Node identity and locality are
+also empty. Existing saved model and section settings are preserved on upgrade.
+Switching UI language keeps configured values intact.
+
+Weeklyreport first writes each board using its board prompt, or the built-in board
+prompt when blank. It then makes one combined writing call for relation commentary,
+overall analysis and the message digest. **Analysis/digest prompt** replaces that
+call's built-in system prompt when non-empty; it must return `<relations>`,
+`<analysis>` and `<digest>` tags. Missing outputs or model failures use deterministic
+fallbacks scoped to accepted material. If no substantive topic remains, the report
+states that it is empty, without inserting unselected articles or calling the combined writer.
+The digest is saved separately as TXT and used for messages;
+it is excluded from Markdown and DOCX. **Weekly introduction template** only wraps
+the finished digest using `{date}` and `{digest}`; it does not generate content.
+
+### Weekly Topic Selection
+
+In **Tasks → Weeklyreport → Board settings**, configure **Weekly topic terms** for
+each board. All term lists start empty; the repository contains no customer topic
+preset. These rules belong to `weeklyreport.boards[].topicRules`, independently
+of TopNews and the shared section:
+
+- **Topic matching** requires any or all configured topic terms.
+- **Required scenario terms** and **Required practice terms** are optional AND
+  groups: at least one term from each configured group must also match.
+- **Excluded topic terms** explicitly reject matches in the title by default;
+  choose **Title and returned evidence** to apply them to the body too.
+- Topic rules replace shared section include keywords for this weekly board by
+  default. **Keep section include keywords** applies both constraints. Shared
+  exclusion keywords always apply; TopNews retains its own selection and scoring.
+
+Matching uses the title and all returned blocks of each article, with Unicode/case
+normalization and Latin word boundaries (`AI` matches `AI社工`, not `Retail`). It is
+literal matching; scenario/practice groups express additional relevance conditions.
+Topic score takes precedence over locality and capped graph tie-breakers. Useful
+articles with few or no graph edges remain eligible; only their selected evidence
+enriches graph context, analysis and digest. Summary/digest articles are excluded.
+With no topic rules, existing action/policy selection remains available; **evidence**
+selects original articles without requiring a qualifying graph.
+
+**Weekly writing format** defaults to a four-part brief: `热点主题` is Heading 3;
+`哪些街道/单位在做`, `具体做法要点` and `对…的可借鉴之处` are body paragraphs.
+Heading drift is normalized without changing the DOCX renderer's fonts, links or
+bold styling. **Analytical prose** retains paragraph-based writing. Custom prompts
+still replace the built-in writer prompt; the writer may decline a topic rather
+than invent a lesson. Only written boards enter the combined stage and coverage ledger.
 
 TopNews defaults to yesterday through today; Weeklyreport defaults to a seven-day
 lookback through today (eight calendar dates). Manual runs with a window in
@@ -389,7 +436,8 @@ The format is always `{base}_{YYYYMMDD}.docx`, using the generation day's date,
 independently of the evidence window. An optional pasted `.docx` extension is
 removed before appending the suffix. Paths, control characters and reserved filename
 characters are rejected. Names may be up to 120 characters and 240 UTF-8 bytes.
-Existing configurations retain the previous default base name.
+The default base name is `基层工作动态回顾与热点展望`, without the former graph-edition
+suffix. The former built-in base name is upgraded automatically; custom names remain.
 
 The setting is per profile, applies to manual and scheduled runs, and controls the
 saved DOCX, recent-file listing, download filename and file delivery. Markdown and
@@ -512,7 +560,7 @@ manually launched backend, stop its foreground process and start it again with
 | No channels | Server URL/key, expiry, enabled net and CA trust. |
 | Collected data is absent from graphs | Source has channels; review server date gates and nightly ontology backlog. |
 | Waiting for manual action | Open the client browser, complete login/verification, then resume in Notifications. |
-| Report is empty or a material overview | Date window, scope/locality/query filters, relation thresholds and available evidence. |
+| Report is empty | Date window, scope/query filters, weekly topic/context/practice conditions and available evidence. Check run logs and topic rejection counts. |
 | Model fallback | Local model URL/model/key, service availability and timeout. |
 | No outgoing message/file | Task dry-run, enabled target, target IDs and that adapter's file support. |
 | Old result on a retest | Refresh acquisition; check the separate submission cache and server state. |

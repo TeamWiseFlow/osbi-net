@@ -60,13 +60,39 @@ policy–action chains and economic fallback, with local cross-week coverage.
 Models write sections, analysis and digest. Source evidence and configured report
 copy are not translated by changing dashboard language.
 
-The client report model is configured in Query settings (`reportLlm`); the default
-is local `xin_local` at `http://127.0.0.1:9997/v1`. Deploy a model service separately
+Fresh profiles contain no sections or task boards and both tasks start disabled.
+The client report model is configured in Query settings (`reportLlm`); it starts
+disabled with an empty endpoint and model name. Deploy a model service separately
 or use a remote HTTPS endpoint/key. Model failures fall back to deterministic
-selection/formatting; insufficient evidence can produce a material overview.
+selection/formatting; no substantive focus produces an explicit empty report.
 Task/board `prompt` values override the corresponding built-in prompts. Local
 `nodeRules.topnewsShout`, `topnewsSuffix` and `weeklyIntro` configure output copy;
-Weekly introduction supports `{date}` and `{digest}`.
+Weekly introduction wraps the finished digest using `{date}` and `{digest}`.
+Weeklyreport writes board drafts first, then makes one combined call for relation
+commentary, analysis and digest. Its task prompt replaces the built-in combined
+prompt and must return `<relations>`, `<analysis>` and `<digest>` tags. Missing
+outputs use deterministic fallbacks. The digest stays in the separate TXT/message
+output and is excluded from Markdown and DOCX.
+
+Weekly boards optionally carry `topicRules`: empty `focusKeywords`, `focusContexts`,
+`practiceKeywords`, and `noiseKeywords` lists, `focusMatch: any|all`,
+`noiseScope: title|all`, and `inheritSectionKeywords: false`. Configured topic,
+context and practice groups must all pass on the assembled article. Shared hard
+exclusions remain; the shared include list is replaced unless inheritance is enabled.
+TopNews does not consume weekly board rules. Normalized Latin matching respects word
+boundaries. Topic score (title hits ×3, body hits ×1, context/practice hits ×2,
+bounded recency) precedes locality and capped graph tie-breakers. Graphs enrich
+only the chosen articles, so a sparse graph cannot eliminate a relevant article.
+The `evidence` selector also works without topic settings or graph thresholds.
+These are literal rules, not a semantic classifier; no customer vocabulary is shipped.
+
+`boards[].format` defaults to `four-part`, with `prose` available. Known label/heading
+drift is normalized before assembly. Writers may explicitly decline unsuitable
+material. Aggregate relations, fallback analysis and digest are rebuilt from the
+selected evidence of written boards; empty selection never falls back to unrelated
+raw articles. Action-board coverage is recorded after report writing, excluding
+writer-declined boards. `topicSelection` in the run result contains selected term
+hits and rejection counts for configured boards.
 
 ## Manual and Scheduled Runs
 
@@ -86,8 +112,9 @@ remain under `<client-state>/reports/`.
 Set `reportProfiles[].weeklyreport.docxFilename` through Tasks. It is a base name;
 generation always appends `_{YYYYMMDD}.docx`, using the generation date. Unicode
 and spaces are supported; path/control/reserved characters are rejected. Pasted
-`.docx` is normalized away before suffixing. Old configurations retain their
-previous default base. Same base/date replaces that file; use distinct bases
+`.docx` is normalized away before suffixing. The default base is
+`基层工作动态回顾与热点展望`, without an edition suffix. The former built-in
+base is upgraded automatically; custom names are preserved. Same base/date replaces that file; use distinct bases
 for profiles whose files must coexist.
 
 This name is used for the saved DOCX, recent-file list, download and file delivery.

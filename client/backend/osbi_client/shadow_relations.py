@@ -34,16 +34,12 @@ MENTION_PREDICATE = '提及'
 EMPHASIS_PREDICATE = '强调'
 LEADER_LIKE_LABELS = {'调研视察'}
 RELEVANT_BOARDS = {'社区治理', '基层党建', '政策速递', '数字社区'}
-SHANGHAI_HINTS = ('上海', '静安', '黄浦', '长宁', '虹口', '杨浦', '普陀',
-                  '徐汇', '浦东', '闵行', '宝山', '嘉定', '松江', '青浦',
-                  '奉贤', '金山', '崇明')
+TERRITORY_HINTS = ()
 PRIOR_SIMILARITY_THRESHOLD = 0.62
 MAX_PRIORS_PER_POLICY = 2
-NOISE_IMPLEMENTERS = {'党中央', '国务院', '中共中央', '上海市', '上海市人民政府',
-                      '中共上海市委', '中共上海市委办公厅', '上海市人民政府办公厅'}
+NOISE_IMPLEMENTERS = {'党中央', '国务院', '中共中央'}
 GENERIC_POLICY_TERMS = (
-    '上海市人民政府办公厅', '上海市人民政府', '中共上海市委办公厅', '中共上海市委',
-    '上海市', '关于', '的通知', '通知', '若干', '规定', '办法', '意见', '实施方案',
+    '关于', '的通知', '通知', '若干', '规定', '办法', '意见', '实施方案',
     '行动计划', '规划', '措施', '试行', '修订', '草案', '征求意见稿', '十五五',
     '十四五', '发展', '建设', '管理', '工作', '推动', '加强', '进一步', '持续',
     '实施', '促进', '完善', '提升', '支持', '加快', '深化', '全面', '高质量',
@@ -294,13 +290,13 @@ def _score_chain(policy: dict, classified: dict) -> float:
     implementers = classified['implementers']
     street = [item for item in implementers if item['entity']['label'] in STREET_LABELS]
     actions = [item for item in implementers if item['entity']['label'] in ACTION_LABELS]
-    shanghai = [item for item in implementers
-                if any(hint in (item['entity'].get('region') or '')
-                       or hint in item['entity'].get('name', '')
-                       for hint in SHANGHAI_HINTS)]
+    local = [item for item in implementers
+             if any(hint in (item['entity'].get('region') or '')
+                    or hint in item['entity'].get('name', '')
+                    for hint in TERRITORY_HINTS)]
     score = 6.0 * min(len(street), 2)
     score += 3.0 * min(len(actions), 2)
-    score += 3.0 * min(len(shanghai), 2)
+    score += 3.0 * min(len(local), 2)
     score += 3.0 if classified['lineage'] else 0.0
     score += 2.0 if classified['emphasis'] else 0.0
     score += 2.0 if policy.get('prior') else 0.0
@@ -501,9 +497,9 @@ def format_relation_markdown(dossier: dict, *, max_chains: int = 6) -> str:
 def configure(*, territory_hints=None, relevantBoards=None,
               noiseImplementers=None, genericPolicyTerms=None):
     """Override node territory hints used by policy/action relevance scoring."""
-    global SHANGHAI_HINTS, RELEVANT_BOARDS, NOISE_IMPLEMENTERS, GENERIC_POLICY_TERMS
-    if territory_hints:
-        SHANGHAI_HINTS = tuple(str(value) for value in territory_hints)
+    global TERRITORY_HINTS, RELEVANT_BOARDS, NOISE_IMPLEMENTERS, GENERIC_POLICY_TERMS
+    if territory_hints is not None:
+        TERRITORY_HINTS = tuple(str(value) for value in territory_hints)
     if relevantBoards:
         RELEVANT_BOARDS = set(relevantBoards)
     if noiseImplementers:

@@ -5,7 +5,7 @@ A task board is a read-only overlay (selector/topN/minEdges/purpose/prompt) over
 one section; the section itself is never mutated. Server channels remain global;
 boards are local report units and may share or combine channels.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
 import re
 from typing import Literal
@@ -14,8 +14,8 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, field_validator, model_validator
 from osbi_contracts.models import StrictModel
 
-DEFAULT_TERRITORY = ["上海市", "静安区", "临汾路街道"]
 DEFAULT_TIMEZONE = "Asia/Shanghai"
+DEFAULT_DOCX_FILENAME = "基层工作动态回顾与热点展望"
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 SELECTORS = ("candidates", "action", "policy", "evidence")
 TARGET_TYPES = ("wechat-linux-container", "awada", "wecom-webhook")
@@ -36,6 +36,36 @@ class ReportLocalRules(StrictModel):
     leaderBoost: bool = True
     localityPenalty: bool = True
     jev: Literal["inherit", "on", "off"] = "inherit"
+
+
+class ReportTopicRules(StrictModel):
+    """Optional task-local article admission; no customer vocabulary is shipped."""
+    focusKeywords: list[str] = Field(default_factory=list, max_length=50)
+    focusMatch: Literal["any", "all"] = "any"
+    inheritSectionKeywords: bool = False
+    focusContexts: list[str] = Field(default_factory=list, max_length=50)
+    practiceKeywords: list[str] = Field(default_factory=list, max_length=50)
+    noiseKeywords: list[str] = Field(default_factory=list, max_length=50)
+    noiseScope: Literal["title", "all"] = "title"
+
+    @field_validator("focusKeywords", "focusContexts", "practiceKeywords", "noiseKeywords")
+    @classmethod
+    def clean_terms(cls, values):
+        import unicodedata
+        cleaned, seen = [], set()
+        for value in values:
+            value = unicodedata.normalize("NFKC", value).strip()
+            if not value or len(value) > 120:
+                raise ValueError("Topic terms must contain 1-120 characters")
+            if value.casefold() not in seen:
+                cleaned.append(value)
+                seen.add(value.casefold())
+        return cleaned
+
+    @property
+    def active(self):
+        return bool(self.focusKeywords or self.focusContexts or
+                    self.practiceKeywords or self.noiseKeywords)
 
 
 class ReportSection(StrictModel):
@@ -64,6 +94,8 @@ class ReportBoardOverride(StrictModel):
     purpose: str = Field(default="", max_length=4000)
     prompt: str = Field(default="", max_length=8000)
     sourceScope: Literal["inherit", "all", "own"] = "inherit"
+    topicRules: ReportTopicRules = Field(default_factory=ReportTopicRules)
+    format: Literal["four-part", "prose"] = "four-part"
 
 
 class ReportSchedule(StrictModel):
@@ -94,7 +126,7 @@ class ReportSchedule(StrictModel):
 
 
 class ReportTask(StrictModel):
-    enabled: bool = True
+    enabled: bool = False
     schedule: ReportSchedule
     boards: list[ReportBoardOverride] = Field(default_factory=list, max_length=20)
     targetIds: list[str] = Field(default_factory=list, max_length=20)
@@ -103,7 +135,7 @@ class ReportTask(StrictModel):
     # wechat-linux-container reports file_not_supported through the same target
     # interface, so callers never special-case target types.
     sendFile: bool = True
-    docxFilename: str = Field(default="基层工作动态回顾与热点展望_图谱版", min_length=1, max_length=120)
+    docxFilename: str = Field(default=DEFAULT_DOCX_FILENAME, min_length=1, max_length=120)
     prompt: str = Field(default="", max_length=12000)
 
     @field_validator("docxFilename")
@@ -113,6 +145,9 @@ class ReportTask(StrictModel):
         value = value.strip()
         if value.lower().endswith(".docx"):
             value = value[:-5].rstrip()
+        # Upgrade the former built-in name while preserving custom names.
+        if value == DEFAULT_DOCX_FILENAME + "_图谱版":
+            value = DEFAULT_DOCX_FILENAME
         if (not value or value in {".", ".."} or value.endswith(".") or len(value.encode("utf-8")) > 240
                 or re.search(r'[<>:"/\\|?*\x00-\x1f\x7f]', value)):
             raise ValueError("DOCX filename must be a nonempty file base name without paths or reserved characters")
@@ -213,6 +248,8 @@ class BoardView:
     sourceScope: str
     task: str
     profile: str
+    topicRules: ReportTopicRules = field(default_factory=ReportTopicRules)
+    format: str = "four-part"
 
     @property
     def intent(self) -> str:
@@ -223,37 +260,13 @@ class BoardView:
         return self.query.text
 
 
-def _task(time_value: str, weekday: str | None, *boards) -> ReportTask:
-    return ReportTask(enabled=True, schedule=ReportSchedule(time=time_value, weekday=weekday),
-                      boards=list(boards))
-
-
-def _section(identifier, title, channels, purpose="", **rules) -> ReportSection:
-    return ReportSection(id=identifier, title=title, channels=channels,
-                         query=ReportQuery(territoryPreference=list(DEFAULT_TERRITORY)),
-                         localRules=ReportLocalRules(**rules))
-
-
 def default_report_profiles() -> list[ReportProfile]:
-    """Shanghai/Jing'an parity defaults; deployments replace this in config."""
-    sections = [
-        _section("party-building", "基层党建", ["party-building"]),
-        _section("economy", "经济动态", ["economy"]),
-        _section("community", "社区治理", ["community"]),
-        _section("digital", "数字社区", ["digital"]),
-        _section("policy-latest", "政策速递", ["policy-latest"]),
-    ]
-    topnews = _task("08:40", None, *[
-        ReportBoardOverride(section=section.id, selector="candidates", topN=3, minEdges=4)
-        for section in sections])
-    weekly = _task("07:50", "monday", *[
-        ReportBoardOverride(
-            section=section.id,
-            selector="action" if section.id in {"party-building", "community", "digital"} else "policy",
-            topN=2, minEdges=4)
-        for section in sections])
-    return [ReportProfile(id="default", name="Default", sections=sections,
-                          targets=[], topnews=topnews, weeklyreport=weekly)]
+    """Provide an empty workspace; users choose sections before enabling tasks."""
+    return [ReportProfile(
+        id="default", name="Default",
+        topnews=ReportTask(schedule=ReportSchedule(time="08:40")),
+        weeklyreport=ReportTask(schedule=ReportSchedule(time="07:50", weekday="monday")),
+    )]
 
 
 def _source_scope(default_scope, section, override):
@@ -278,7 +291,8 @@ def board_views(config, profile_id: str, task: str) -> list[BoardView]:
             selector=board.selector, topN=board.topN, minEdges=board.minEdges,
             purpose=board.purpose, prompt=board.prompt,
             sourceScope=_source_scope(config.queryDefaults.sourceScope, section, board),
-            task=task, profile=profile.id))
+            task=task, profile=profile.id, topicRules=board.topicRules,
+            format=board.format))
     return views
 
 
@@ -306,7 +320,8 @@ def resolve_board(config, profile_id, task, board_id, channel):
         selector=override.selector, topN=override.topN, minEdges=override.minEdges,
         purpose=override.purpose, prompt=override.prompt,
         sourceScope=_source_scope(config.queryDefaults.sourceScope, section, override),
-        task=task, profile=profile.id), override.purpose or section.title
+        task=task, profile=profile.id, topicRules=override.topicRules,
+        format=override.format), override.purpose or section.title
 
 
 def next_run_at(schedule: ReportSchedule, *, now: datetime | None = None) -> float:

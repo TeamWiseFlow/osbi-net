@@ -199,12 +199,12 @@ its own `apiKey`. Explain what content goes to an endpoint when configuring it.
 | `jev.discardConfidence` | Minimum confidence for a discard decision, 0–1, default 0.8; low confidence or unavailable decisions keep material. |
 | `jev.timeoutSeconds` | Decision request timeout, 1–120 seconds, default 20. |
 | `vision.enabled` | Body-image text recognition, default false. Sends image URLs to the configured vision model service. |
-| `vision.baseUrl` / `apiKey` | OpenAI-compatible vision endpoint and write-only key; defaults `https://api.siliconflow.cn/v1`, empty key. |
-| `vision.model` | Primary model, default `Qwen/Qwen3-VL-32B-Instruct`. |
-| `vision.fallbackModel` / `extraModel` | Second/third models after failures; defaults `Qwen/Qwen3-VL-30B-A3B-Instruct`, `zai-org/GLM-4.5V`. Empty disables that fallback. Invalid images stop the chain. |
+| `vision.baseUrl` / `apiKey` | OpenAI-compatible vision endpoint and write-only key; both start empty. Supply an endpoint before enabling recognition. |
+| `vision.model` | Primary model, initially empty; required when enabled. |
+| `vision.fallbackModel` / `extraModel` | Second/third models after failures; both initially empty. Empty disables that fallback. Invalid images stop the chain. |
 | `vision.concurrency` / `timeoutSeconds` | Concurrent recognitions 1–6 (default 3); per-model timeout including retries, 10–600 seconds (default 240). |
-| `reportLlm.enabled` | Report editor/writer model, default true. Independent of the agent host's model. Disabled/unavailable models use deterministic fallbacks. |
-| `reportLlm.baseUrl` / `apiKey` / `model` | OpenAI-compatible report endpoint, write-only key, model ID. Defaults `http://127.0.0.1:9997/v1`, empty key, `xin_local`. Deploy the model service separately. |
+| `reportLlm.enabled` | Report editor/writer model, default false. Independent of the agent host's model. Disabled/unavailable models use deterministic fallbacks. |
+| `reportLlm.baseUrl` / `apiKey` / `model` | OpenAI-compatible report endpoint, write-only key, model ID. All initially empty; endpoint and model are required when enabled. Deploy the model service separately. |
 | `reportLlm.timeoutSeconds` | Report request timeout, 10–600 seconds, default 240. Evidence and report prompts go to this endpoint. |
 
 ## Report profiles, sections and tasks
@@ -216,6 +216,7 @@ are at most 64 characters. Use distinct profile IDs for departments; preserve
 other profiles. Limits: 30 profiles; 20 sections and 10 targets per profile;
 20 boards/target references per task.
 
+Fresh profiles contain no sections or task boards and both tasks start disabled.
 Sections are shared templates; tasks overlay them by section ID. Changing a
 section affects both tasks that use it. Change the overlay when only one task's
 item count, purpose, prompt or scope should differ.
@@ -230,14 +231,14 @@ item count, purpose, prompt or scope should differ.
 | `query.territoryPreference` | Up to 20 territory names matched against evidence entities; default empty. |
 | `query.territoryMode` | `prefer` (default) ranks territorial matches higher; `only` requires a match when preferences are nonempty. |
 | `query.sourceScope` | `inherit` (default), `all` or `own`. Inherit uses the global query default. |
-| `localRules.keywords` | Local title/body inclusion substrings; any match passes, empty allows all. Up to 50. Applied by backend report generation after retrieval. |
+| `localRules.keywords` | Local article title/body include terms; any match passes, empty allows all. Up to 50. Applied after retrieval across all returned article blocks, with Unicode normalization and Latin word boundaries. Weekly board topic rules may replace this include list. |
 | `localRules.excludeKeywords` | Local title/body exclusion substrings; any match discards. Up to 50. |
 | `localRules.leaderBoost` / `localityPenalty` | Enable leader priority / nonlocal-leader penalty in local report ranking, each default true. Do not change shared graph admission. |
 | `localRules.jev` | `inherit` (default), `on` or `off` for optional local filtering. `off` bypasses it; `on` still requires global `jev.enabled` and `postQuery`. |
 
 | Task field (`topnews` / `weeklyreport`) | Meaning |
 | --- | --- |
-| `enabled` | Automatic generation switch, default true. Enabled tasks require at least one board. Manual report endpoints can still run a disabled task. |
+| `enabled` | Automatic generation switch, default false. Enabled tasks require at least one board. Manual report endpoints can still run a disabled task with configured boards. |
 | `schedule.time` | One `HH:MM` generation time; not source capture times. Default profiles use TopNews `08:40`, Weeklyreport `07:50`. |
 | `schedule.weekday` | Lowercase `monday`…`sunday`, or null for daily. Default Weeklyreport is Monday; TopNews is daily. |
 | `schedule.timezone` | IANA zone, default `Asia/Shanghai`. Collect sources early enough for server batch processing before generation. |
@@ -249,7 +250,10 @@ item count, purpose, prompt or scope should differ.
 | `boards[].purpose` | Local writing intent/optional Jev intent, at most 4000 characters. Does not become shared-server relevance or automatic topical filtering. |
 | `boards[].prompt` | Board-level writer/editor prompt override, at most 8000 characters. |
 | `boards[].sourceScope` | `inherit` (default), `all` or `own`. Resolution: explicit board scope → explicit section scope → `queryDefaults.sourceScope`. |
-| `prompt` | Task-level prompt override, at most 12000 characters. TopNews uses it for the Do you Know fact editor; Weeklyreport uses it for analysis. Empty keeps the built-in prompt. |
+| `boards[].topicRules` | Weekly-only article rules; all word lists start empty. `focusKeywords` requires any/all terms (`focusMatch`); `focusContexts` and `practiceKeywords` each require one match when configured. `noiseKeywords` hard-excludes title matches by default, or title/body with `noiseScope: all`. Each list allows 50 terms of 1–120 characters. Topic score precedes graph/locality tie-breakers and supports sparse graphs. |
+| `boards[].topicRules.inheritSectionKeywords` | Default false: an active weekly topic rule replaces shared include keywords; true requires both. Shared exclusions remain active. TopNews is unchanged. |
+| `boards[].format` | Weekly writing format: `four-part` (default) or `prose`. Known field labels stay Normal paragraphs; topic titles are Heading 3. Custom prompts remain full overrides. |
+| `prompt` | Task-level prompt override, at most 12000 characters. TopNews uses it for the Do you Know fact editor; Weeklyreport uses it for one combined relations/analysis/digest call after board drafts, requiring `<relations>`, `<analysis>`, `<digest>` tags. Empty keeps the built-in prompt. |
 | `targetIds` | IDs of profile-level targets used by this task. Empty means no delivery destinations. |
 | `dryRun` | Default true: generate/save without sending. False permits delivery to the task's enabled targets when a report runs. |
 | `sendFile` | Weeklyreport-only behavior, default true: also deliver DOCX when sending is enabled. Does not control DOCX creation; TopNews ignores it. |
@@ -257,10 +261,19 @@ item count, purpose, prompt or scope should differ.
 
 Same DOCX base/date overwrite the same file; use distinct bases for profiles
 whose files must coexist. Markdown and introduction TXT keep their existing
-naming rules. A DOCX failure can leave usable Markdown/TXT. Outputs, publisher
+naming rules. The digest is excluded from Markdown and DOCX, and remains in
+TXT/messages. The default DOCX base omits the former edition suffix; the former
+built-in name upgrades automatically while custom names remain. A DOCX failure can leave usable Markdown/TXT. Outputs, publisher
 penalties and report ledgers live in `<client-state>/reports/`; selection/coverage
 history also uses the local database. Dry-run still updates local artifacts and
 ledgers; it is a delivery switch, not a side-effect-free preview.
+
+Use the full weekly generator for topic rules. Query-time lightweight selection
+helpers do not execute the full report pipeline. Topic rules are literal matching,
+so use context/practice groups for extra conditions. Aggregate analysis/digest use
+only selected evidence from written boards; writer-declined boards are not recorded
+in coverage. No substantive focus yields an explicit empty report, never an unrelated
+material overview. Run results include `topicSelection` term hits and rejection counts.
 
 For “only our contributions, three items at 09:00, weekly Word name Research”,
 edit the intended profile's board `sourceScope`/`topN`, task `schedule.time`, and
@@ -271,9 +284,8 @@ evidence. See `osbi-query` for limitations of lightweight selection tools.
 
 ## Node wording and locality rules
 
-`nodeRules` affects local wording/ranking. Defaults reproduce the Shanghai/Jing'an/
-Linfen Road preset; configure the actual jurisdiction for a new node, including
-section territories. These do not change node identity, channels or schemas.
+`nodeRules` affects local wording/ranking. Node name and jurisdiction fields start
+empty; configure the actual jurisdiction and section territories when needed. These do not change node identity, channels or schemas.
 
 | Field | Meaning |
 | --- | --- |
@@ -282,10 +294,10 @@ section territories. These do not change node identity, channels or schemas.
 | `leaderBoost` / `localityPenalty` | Node-wide leader score boost / non-target leader penalty switches, both default true. Section switches can suppress their use. |
 | `genericEntityNames` | Replace generic-name set excluded from meaningful entity scoring; empty retains built-in rules. |
 | `localityScore` | Replace locality score map; empty retains built-in rules. Tier keys: `target`, `shanghai` (city tier), `other_district`, `other_province`, `national`, `unknown`, with integer scores. Supply the whole intended map. |
-| `relationHints` | Territory clues for local policy/action relation scoring; empty retains built-in clues. |
+| `relationHints` | Territory clues for local policy/action relation scoring; empty uses configured city/district/street, with no preset territory. |
 | `leaderOverrides` | Advanced recognized lists below; unknown keys are not applied. Empty retains built-in rules. |
 | `topnewsShout` / `topnewsSuffix` | Opening shout / trailing help text for TopNews delivery; empty uses default copy. |
-| `weeklyIntro` | Weekly delivery introduction. Supports `{date}` and `{digest}`; empty uses default copy. |
+| `weeklyIntro` | Weekly delivery introduction wrapping the generated digest. Supports `{date}` and `{digest}`; empty uses default copy. Does not control digest generation. |
 
 Recognized `leaderOverrides` keys contain lists of strings:
 

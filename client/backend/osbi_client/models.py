@@ -103,11 +103,11 @@ class JevConfig(StrictModel):
 
 class VisionConfig(StrictModel):
     enabled: bool = False
-    baseUrl: str = "https://api.siliconflow.cn/v1"
+    baseUrl: str = ""
     apiKey: str = Field(default="", max_length=500)
-    model: str = Field(default="Qwen/Qwen3-VL-32B-Instruct", min_length=1, max_length=200)
-    fallbackModel: str = Field(default="Qwen/Qwen3-VL-30B-A3B-Instruct", max_length=200)
-    extraModel: str = Field(default="zai-org/GLM-4.5V", max_length=200)
+    model: str = Field(default="", max_length=200)
+    fallbackModel: str = Field(default="", max_length=200)
+    extraModel: str = Field(default="", max_length=200)
     concurrency: int = Field(default=3, ge=1, le=6)
     timeoutSeconds: int = Field(default=240, ge=10, le=600)
 
@@ -117,8 +117,10 @@ class VisionConfig(StrictModel):
         self.model = self.model.strip()
         self.fallbackModel = self.fallbackModel.strip()
         self.extraModel = self.extraModel.strip()
-        if not self.model:
-            raise ValueError("Vision model is required")
+        if self.enabled and not (self.baseUrl and self.model):
+            raise ValueError("Enabled vision requires a service URL and model")
+        if not self.baseUrl:
+            return self
         p = urlsplit(self.baseUrl)
         local = p.hostname in {"localhost", "127.0.0.1", "::1"}
         if not p.hostname or p.username or p.password or p.query or p.fragment or not (p.scheme == "https" or (local and p.scheme == "http")):
@@ -129,19 +131,21 @@ class VisionConfig(StrictModel):
 
 
 class ReportLlmConfig(StrictModel):
-    """Local report editor/writer model; production shadow uses xin_local."""
-    enabled: bool = True
-    baseUrl: str = "http://127.0.0.1:9997/v1"
+    """Optional report editor/writer model configured by the local user."""
+    enabled: bool = False
+    baseUrl: str = ""
     apiKey: str = Field(default="", max_length=500)
-    model: str = Field(default="xin_local", min_length=1, max_length=200)
+    model: str = Field(default="", max_length=200)
     timeoutSeconds: int = Field(default=240, ge=10, le=600)
 
     @model_validator(mode="after")
     def validate_endpoint(self):
         self.baseUrl = self.baseUrl.strip().rstrip("/")
         self.model = self.model.strip()
-        if not self.model:
-            raise ValueError("Report model is required")
+        if self.enabled and not (self.baseUrl and self.model):
+            raise ValueError("Enabled report model requires a service URL and model")
+        if not self.baseUrl:
+            return self
         p = urlsplit(self.baseUrl)
         local = p.hostname in {"localhost", "127.0.0.1", "::1"}
         if not p.hostname or p.username or p.password or p.query or p.fragment or not (p.scheme == "https" or (local and p.scheme == "http")):
@@ -173,11 +177,11 @@ class QueryDefaults(StrictModel):
 
 
 class NodeReportRules(StrictModel):
-    """Node-level report wording/locality rules; empty overrides keep defaults."""
-    nodeName: str = Field(default="上海市静安区临汾路街道", max_length=120)
-    city: str = Field(default="上海市", max_length=60)
-    district: str = Field(default="静安区", max_length=60)
-    street: str = Field(default="临汾路街道", max_length=60)
+    """Node-level report rules with no preset organisation or jurisdiction."""
+    nodeName: str = Field(default="", max_length=120)
+    city: str = Field(default="", max_length=60)
+    district: str = Field(default="", max_length=60)
+    street: str = Field(default="", max_length=60)
     leaderBoost: bool = True
     localityPenalty: bool = True
     genericEntityNames: list[str] = Field(default_factory=list, max_length=200)
