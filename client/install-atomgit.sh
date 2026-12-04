@@ -32,8 +32,8 @@ main() (
       --help|-h)
         printf '%s\n' 'Usage: bash install.sh [--root PATH] [--tag vVERSION] [--proxy URL]' \
           '       [--github-proxy HTTPS_PREFIX] [--wechat-container NAME|none]' \
-          'Ubuntu 22.04+ amd64. Installs and starts osbi-client.service (systemd --user).' \
-          'Installs pinned DSH from npm, dsh-feishu.service, and two skills into ~/.dsh/skills.' \
+          'Ubuntu 22.04+ amd64. Installs the release client backend, DSH and dsh-feishu.' \
+          'Enables osbi-client.service and dsh-feishu.service (systemd --user), plus two DSH skills.' \
           'OSBI_TARBALL=/path/to/archive uses a local tarball and its .sha256 sidecar.'
         exit 0 ;;
       *) echo "Unknown option: $1" >&2; exit 2 ;;

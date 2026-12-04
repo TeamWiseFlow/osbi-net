@@ -78,15 +78,25 @@ npm test                      # renders --print-overlay and checks the standard-
 bash deploy-dsh-feishu.sh --print-overlay
 ```
 
-## Ubuntu tarball installation (legacy)
+## Ubuntu tarball installation
 
-The tarball installer includes an earlier bridge layout. To keep its installed
-Python/Node/browser resources while running current client source and the new
-bridge, follow [Reuse a tarball runtime with current source](../../README.md#reuse-a-tarball-runtime-with-current-source),
+The next tarball includes the current client backend, pinned DSH host and native
+runtime, plus the reviewed `dsh-feishu` source and production npm dependencies.
+It creates and enables exactly two user services: `osbi-client.service` and
+`dsh-feishu.service`. No extra bridge deployment command is needed.
+
+The adapter uses the same single Web/ACP profile, OSBI MCP, standard preset and
+steer overlay as `deploy-dsh-feishu.sh`. Bot configuration, secrets and chat
+bindings stay in `~/.dsh-feishu`; missing bot credentials leave the service waiting
+locally. Existing provider/model patches are preserved. For model setup, stop
+`dsh-feishu.service`, run
+`bash ~/osbi-client/current/client/scripts/deepseek-harness/run.sh`, save settings,
+close the launcher and restart the service. This prevents a second Web process
+from conflicting with the bridge's Web port.
+
+These changes require a newly built release; existing tarballs retain the earlier
+bridge layout. Development changes do not trigger a new build. Versioning and
+publication are planned for the next `dev` → `master` release. To reuse a currently
+published tarball's Python/Node/browser resources with newer source in the
+meantime, follow [Reuse a tarball runtime with current source](../../README.md#reuse-a-tarball-runtime-with-current-source),
 including its `OSBI_MCP` and `DSH_RUNTIME` overrides.
-
-For the default installation, `bash ~/osbi-client/current/client/scripts/deepseek-harness/run.sh`
-opens the managed DSH Web profile for model setup. The bridge shares `~/.dsh`
-credentials and model settings and applies the OSBI MCP overlay automatically.
-Feishu bot configuration, secrets and chat bindings stay in `~/.dsh-feishu`;
-missing bot/model settings leave its service waiting locally.

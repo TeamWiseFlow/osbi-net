@@ -72,21 +72,22 @@ npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix "$browser" --re
 export CAMOUFOX_INSTALL_DIR="${CAMOUFOX_INSTALL_DIR:-$HOME/.osbi-browser}"
 node "$browser/scripts/install-assets.mjs"
 
-# Ship only the manifest/lockfile, then fetch the anchored DSH release from npm.
-# Process-scoped routing also covers GitHub/native downloads in lifecycle scripts.
-network_exports="$(node "$browser/scripts/download-network.mjs" --shell)"
-eval "$network_exports"
-mkdir -p "$RELEASE/tools/dsh"
-cp "$RELEASE/client/scripts/deepseek-harness/"package*.json "$RELEASE/tools/dsh/"
-npm ci --omit=dev --no-audit --no-fund --prefix "$RELEASE/tools/dsh" --registry="$registry"
-node - "$RELEASE/tools/dsh" "$OSBI_DSH_VERSION" <<'JS'
+# DSH and bridge dependencies are bundled, including the native DSH runtime.
+# Do not replace them through the target machine's npm/network configuration.
+node - "$RELEASE/tools/dsh" "$OSBI_DSH_VERSION" "$RELEASE/client/dsh-feishu" <<'JS'
 const path = require('node:path');
+const fs = require('node:fs');
+const { createRequire } = require('node:module');
 const root = process.argv[2];
 if (require(path.join(root, 'node_modules/@deepseek-ai/dsh/package.json')).version !== process.argv[3])
-  throw new Error('Installed DSH version differs from the runtime pin');
+  throw new Error('Bundled DSH version differs from the runtime pin');
 require(path.join(root, 'node_modules/node-addon-require-builtin'));
+const bridge = process.argv[4];
+for (const file of ['feishu-dsh-bridge.mjs', 'standard-preset.mjs', 'steer-plugin/index.js'])
+  if (!fs.existsSync(path.join(bridge, file))) throw new Error(`Missing bundled bridge file: ${file}`);
+createRequire(path.join(bridge, 'package.json')).resolve('@larksuiteoapi/node-sdk');
 JS
-npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix "$RELEASE/client/dsh-feishu" --registry="$registry"
+node "$RELEASE/tools/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" --version
 "$python" - "$HOME/.dsh-feishu" "$HOME/Documents/deepseek-harness/default-workspace" <<'PY'
 from pathlib import Path
 import json, sys
@@ -141,7 +142,7 @@ new_unit="$RELEASE/osbi-client.service"
 } > "$new_unit"
 
 {
-  printf '%s\n' '[Unit]' 'Description=DeepSeek Harness Feishu bridge' 'After=osbi-client.service' '' '[Service]' 'Type=exec'
+  printf '%s\n' '[Unit]' 'Description=DeepSeek Harness web profile (Web + Feishu)' 'After=osbi-client.service' '' '[Service]' 'Type=exec'
   printf 'WorkingDirectory=%s/current/client/dsh-feishu\n' "${root//%/%%}"
   for assignment in \
     "PATH=$root/current/tools/node/bin:$root/current/.venv/bin:/usr/local/bin:/usr/bin:/bin" \

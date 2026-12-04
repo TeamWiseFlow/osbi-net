@@ -22,9 +22,10 @@ curl -fsSL https://raw.atomgit.com/wiseflow/osbi-net/raw/dev/client/install-atom
 ```
 
 安装程序将校验过 SHA-256 的 release tarball 安装到 `~/osbi-client`，准备自管 Python／Node、
-浏览器系统依赖与资源，并从 npm 安装锁定的 DSH `0.2.2-rc.5`。先创建 backend 和飞书用户服务，
+浏览器系统依赖与资源，并使用包内锁定的 DSH `0.2.2-rc.5`、`dsh-feishu` 及其生产 npm 依赖。
+先创建 backend 和飞书用户服务，
 再将 `osbi-manage`、`osbi-query` 复制到 `~/.dsh/skills`，最后立即启用并启动
-`osbi-client.service` 和 `dsh-feishu.service`。飞书桥接源码包含在 tarball 中，DSH 在安装时下载。
+`osbi-client.service` 和 `dsh-feishu.service`。目标机无需通过 npm 下载 DSH 和桥接依赖。
 无需克隆源码、预装系统 Python／Node、编译工具或使用其他启动脚本。
 补齐系统包和开启用户 lingering 时可能需要 sudo；安装程序本身不要用 sudo 运行。
 Lingering 保证退出登录后 backend 仍常驻；有头浏览器操作仍需要已登录的图形会话。
@@ -38,18 +39,27 @@ journalctl --user -u osbi-client.service -u dsh-feishu.service -f
 ```
 
 `osbi-client.service` 运行采集、dashboard 和报告；`dsh-feishu.service` 常驻飞书桥接，
-按需启动 DSH ACP 子进程，不创建第三个 DSH 服务。飞书和模型配置尚未完成时，桥接在本地等待，
-不会连接占位机器人。
+在首次会话时启动一个 DSH `web` 子进程，同时提供 Web UI 和 ACP，不创建第三个 DSH 服务。
+机器人凭据或项目目录尚未准备好时，适配器在本地等待，不会连接占位机器人。
 
 在 `~/.dsh-feishu/config.json` 中填写飞书 App ID，将 App Secret 写入对应 `appSecretPath`
 指向的文件，并将该文件权限设为 `600`。飞书应用需要开启长连接事件接收并发布机器人。
-通过 DSH Web profile 配置 provider、模型凭据和默认模型：
+通过 DSH Web profile 配置 provider、模型凭据和默认模型。运行配置入口前先停止桥接，
+避免两个进程占用同一个 Web 端口：
 
 ```bash
+systemctl --user stop dsh-feishu.service
 bash "$HOME/osbi-client/current/client/scripts/deepseek-harness/run.sh"
 ```
 
-该命令使用已经安装的 DSH。保存模型设置后可以关闭 Web 进程，两个用户服务不依赖该终端。
+打开 DSH 输出的带认证地址并保存设置，按 Ctrl+C 关闭配置进程，再执行：
+
+```bash
+systemctl --user start dsh-feishu.service
+```
+
+后续飞书会话会启动共用的 Web／ACP 进程，其 Web 地址保存在 `~/.dsh-feishu/logs/bridge.log`。
+此时直接使用该界面，无需再启动一个配置进程。两个用户服务不依赖该终端。
 桥接使用 DSH 解析后的默认模型；Web patch 只有界面设置时也能继承内置默认值。
 后续修改模型配置后重启 `dsh-feishu.service`，再发送 `/new` 让新会话使用默认模型；
 已有会话保留原来的模型选择。发送 `/model` 查看或切换当前会话的模型。
@@ -70,6 +80,9 @@ curl -fsSL https://raw.atomgit.com/wiseflow/osbi-net/raw/dev/client/install-atom
 bash /tmp/osbi-install.sh --tag v0.1.0 --proxy http://127.0.0.1:7890 \
   --github-proxy https://ghfast.top --wechat-container mimicwx-linux
 ```
+
+上述改动将在下一版 tarball 发布后生效；只更新安装脚本不会改变已经发布的归档。
+计划在下次 `dev` 合并到 `master` 时升级版本、创建新 tag 并构建新包。
 
 通过 `--root /absolute/program/path` 修改程序目录。运行环境覆盖项可写入
 `~/osbi-client/service.env`，例如 `WECHAT_LINUX_CONTAINER_CONTAINER=mimicwx-linux`，

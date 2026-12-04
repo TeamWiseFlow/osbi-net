@@ -18,21 +18,32 @@ only for missing OS libraries and, if needed, enabling user lingering.
 | Client-only wheel, including contracts, hunters, dashboard and MCP | Install wheel and client Python dependencies with `requirements.lock` constraints |
 | Compiled browser JavaScript, bridge, scripts and npm lockfile | `npm ci --omit=dev --ignore-scripts` |
 | Verified pinned GeoIP database and original signed UBO XPI | Download/verify Camoufox and its fingerprint model |
-| Pinned `dsh-feishu` source, SDK lockfile and MIT license | Install bridge npm dependencies |
-| DSH npm manifest/lockfile (no DSH host packages) | `npm ci` installs pinned DSH and its native runtime |
+| Pinned `dsh-feishu` source, production SDK dependencies, lockfile and MIT license | Validate the bundled bridge |
+| Pinned DSH host, native runtime, production npm dependencies and lockfile | Validate version and native module; no DSH npm download |
 | Two skills and installation helpers | Create both user units, then copy skills to `~/.dsh/skills` |
 | `build-info.json` with client/bridge revisions and DSH pin, licenses/notices | Start `osbi-client.service` and `dsh-feishu.service` |
 
-No runner venv, node_modules, browser profiles, credentials, user configuration,
-server packages, DSH host packages or model service are shipped. A venv is deliberately created at
+No runner venv, browser node_modules, browser profiles, credentials, user
+configuration, server packages or model service are shipped. DSH and bridge
+node_modules are installed with the bundled Node on the Ubuntu 22.04 builder,
+including required native modules. A venv is deliberately created at
 its final path because its script shebangs are absolute. Only Camoufox is needed
 by the acquisition backend; no additional Chromium installation is required.
 
 The split follows `wiseflow`: runtime archives and fixed browser data ship in
-the artifact; package dependencies and the large browser/model install at the
-destination. This is an online installer, not a fully offline bundle.
+the artifact; Python/browser package dependencies and the large browser/model
+install at the destination. DSH and bridge dependencies ship in the artifact.
+This remains an online installer, not a fully offline bundle.
 
 ## Build and Publish
+
+Development changes do not trigger a tarball build. Keep the current version
+and published archives unchanged during this iteration. At the next `dev` →
+`master` release, update the project version in `pyproject.toml`, review all
+runtime/bridge pins and locks, merge through a pull request, then tag that
+`master` commit with the new version. The existing tag workflow builds and
+publishes that exact revision, including the client backend from that commit. Do not reuse an old version/tag for new contents.
+A branch push or PR merge alone does not trigger the tarball workflow.
 
 The GitHub Action `.github/workflows/build-client-dist.yml` builds on Ubuntu
 22.04 amd64 from the selected branch or tag. It uses nodejs.org, the official
@@ -70,11 +81,14 @@ attachments. The installer uses AtomGit's v5 latest-release API and public
 Until attachments are present, the domestic installer fails rather than
 switching to GitHub. No AtomGit write credentials are needed on client machines.
 
-The bridge comes from [TeamWiseFlow/codes](https://github.com/TeamWiseFlow/codes/tree/main/dsh-feishu),
-fixed at `394fb735b6539399c5c9b4dcfc05832bfb77e6e0`. The build verifies the upstream
-archive digest and copies only `dsh-feishu` and its MIT license. It adds a separate
-SDK cache per bot to prevent cross-bot message de-duplication. User paths are
-provided by the service adapter rather than the upstream workstation defaults.
+The bridge comes from [bigbrother666sh/codes, feat/dsh](https://github.com/bigbrother666sh/codes/tree/feat/dsh/dsh-feishu),
+fixed at `c7818a1f18da2790a3260ed3d4cf23aa089a25af` in `runtime-pins.sh`.
+The build verifies the archive digest, copies `dsh-feishu` and its MIT license,
+installs production dependencies and runs the upstream offline bridge tests.
+This revision includes the single Web/ACP profile, standard tools, card fallbacks
+and corrected cold-start/partial-trace test fixtures. User paths are provided by the service
+adapter. Review/update this commit pin before each release; the build never
+follows a moving branch implicitly.
 The standalone DSH release is `0.2.2-rc.5`, with npm integrity hashes and transitive
 versions in `deepseek-harness/package-lock.json`. Update the runtime pin and npm
 manifest/lockfile together when upgrading DSH.
@@ -85,7 +99,8 @@ manifest/lockfile together when upgrading DSH.
 | --- | --- | --- |
 | Release metadata and tarball | GitHub | AtomGit API and release CDN |
 | Node and Python runtime | Already bundled | Already bundled |
-| Browser, DSH and Feishu npm packages | registry.npmjs.org | registry.npmmirror.com |
+| Browser npm packages | registry.npmjs.org | registry.npmmirror.com |
+| DSH and Feishu npm packages | Already bundled | Already bundled |
 | Python packages | pypi.org | mirrors.aliyun.com/pypi/simple/ |
 | Missing Ubuntu libraries | archive.ubuntu.com | mirrors.aliyun.com/ubuntu |
 | GeoIP and UBO | Already bundled | Already bundled |
@@ -102,8 +117,9 @@ select the requested route without rewriting the host's package sources.
 
 `--tag vVERSION` / `OSBI_TAG` selects a release. `--root PATH` / `OSBI_HOME` selects
 the program root. For a pre-downloaded tarball, set `OSBI_TARBALL` to its path,
-place its `.sha256` sidecar next to it, and specify `--tag`. Python/npm packages
-and browser/model downloads are still needed unless cached.
+place its `.sha256` sidecar next to it, and specify `--tag`. Python/browser npm
+packages and browser/model downloads are still needed unless cached. Installing a new bootstrap does not update an existing archive: its
+installer payload and component revisions remain those recorded at build time.
 
 ## Service, State and Upgrades
 
@@ -114,17 +130,25 @@ is used. `Restart=on-failure`, cgroup shutdown and a private umask apply to the
 whole backend process tree. Logs go to the user journal.
 
 `dsh-feishu.service` runs the managed Node service adapter, which waits locally
-for valid bot/model settings and then loads the bundled bridge. The bridge starts
-DSH ACP children on demand and adds the OSBI MCP overlay; there is no third DSH
-service. Its process tree is also stopped by systemd. The Feishu unit is created
-before the two DSH skills are copied. Fresh installs create a private template at
+for valid bot credentials and project directories and then loads the bundled
+bridge. The bridge starts one DSH `web` child on the first conversation, serving
+Web UI and ACP together with OSBI MCP, standard tools and the steer sidecar;
+there is no third DSH service. Its process tree is also stopped by systemd.
+The Feishu unit is created before the two DSH skills are copied. Fresh installs create a private template at
 `~/.dsh-feishu/config.json`; existing bot configuration, secrets and chat bindings
 are preserved. Logs also appear in `~/.dsh-feishu/logs/bridge.log`.
 
 Set the bot App ID and secret-file path in that config, then configure the DSH
 provider, credentials and default model using the installed Web profile launcher
-shown in the client manual. The Web process is only needed for configuration and
-can be closed afterwards. The two user services remain resident.
+shown in the client manual. Stop `dsh-feishu.service` before this manual launcher
+to avoid a Web port conflict; close it and restart the service after configuration.
+Later conversations start the shared Web/ACP process and log its authenticated
+Web URL. The adapter prepares the same Web profile and managed overlay as the
+source deployer, preserving user provider/model patches. The release workflow
+also exercises the relocated DSH host with fake Feishu/model fixtures before
+publishing. Legacy `acp`, `webPatch`
+and `steerPatch` launch settings are replaced only in private `runtime.json`;
+the original bot config, secrets and state remain intact.
 
 Both units are enabled for `default.target`. User lingering keeps it running after
 logout and starts it at boot. The current desktop environment is imported into
@@ -138,9 +162,10 @@ services. It then switches `current`, reloads and restarts both units. Immediate
 startup failure restores the previous symlink and both units. Later failures appear
 in `systemctl --user status` and the journal; the installer cannot roll back
 future data migrations. State stays in `~/.osbi/client` and browser assets in
-`~/.osbi-browser`. Only the two named DSH skills are copied; other skills and all
-DSH host profiles remain untouched by the installer. The DSH runtime itself uses
-the existing `~/.dsh` when explicitly launched or started by the configured bridge.
+`~/.osbi-browser`. Only the two named DSH skills are copied; other skills and
+unrelated DSH profiles are preserved. The adapter ensures
+`~/.dsh/profiles/web` contains the required bundles and regenerates only its
+managed `dsh-feishu.patch.yml`; existing user patches remain intact.
 
 The installer preserves `service.env` in the program root and existing systemd
 drop-ins for both services. Put persistent environment overrides there, then restart the service.

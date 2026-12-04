@@ -24,10 +24,11 @@ curl -fsSL https://raw.atomgit.com/wiseflow/osbi-net/raw/dev/client/install-atom
 ```
 
 This downloads a checksum-verified release tarball into `~/osbi-client`, provisions
-managed Python/Node and browser libraries, installs browser resources and pinned DSH `0.2.2-rc.5` from npm, creates the
-backend and Feishu user units, then copies `osbi-manage` and `osbi-query` to
-`~/.dsh/skills`. It immediately enables and starts `osbi-client.service` and
-`dsh-feishu.service`. The bridge source is bundled; DSH is downloaded on installation.
+managed Python/Node and browser libraries, installs browser resources, and uses
+the bundled DSH `0.2.2-rc.5` and pinned `dsh-feishu` with their production npm
+dependencies. It creates the backend and Feishu user units, then copies
+`osbi-manage` and `osbi-query` to `~/.dsh/skills`. It immediately enables and starts `osbi-client.service` and
+`dsh-feishu.service`. DSH and bridge packages require no target-side npm download.
 No Git checkout, system Python/Node, compiler or separate startup script is needed.
 Missing OS packages and user lingering may require sudo; run the installer itself
 without sudo. Lingering keeps the backend running after logout; visible browser
@@ -42,21 +43,32 @@ journalctl --user -u osbi-client.service -u dsh-feishu.service -f
 ```
 
 `osbi-client.service` runs acquisition, the dashboard and reports. `dsh-feishu.service`
-keeps the Feishu bridge resident and starts DSH ACP children as needed; there is
-no third DSH service. The bridge waits locally until its bot and model settings
-are ready. It does not contact placeholder bots.
+keeps the Feishu bridge resident and starts one DSH `web` child on the first
+conversation. That process serves both Web UI and ACP; there is no third DSH
+service. Until bot credentials and project directories are ready, the adapter
+waits locally without contacting placeholder bots.
 
 Configure your bot's App ID in `~/.dsh-feishu/config.json` and place its App Secret
 in the referenced `appSecretPath` file (`chmod 600` that file). Enable Feishu long
 connection events and publish the bot. Configure the DSH provider, credentials
-and default model using its Web profile:
+and default model using its Web profile. Stop the bridge while running this
+configuration launcher to avoid two processes claiming the Web port:
 
 ```bash
+systemctl --user stop dsh-feishu.service
 bash "$HOME/osbi-client/current/client/scripts/deepseek-harness/run.sh"
 ```
 
-This uses the already installed DSH. After saving model settings, the Web process
-can be closed; the two user services remain independent of that terminal.
+Open the authenticated URL printed by DSH and save the settings. Press Ctrl+C
+to close this configuration process, then run:
+
+```bash
+systemctl --user start dsh-feishu.service
+```
+
+Subsequent Feishu conversations start the shared Web/ACP process. Its Web URL
+is retained in `~/.dsh-feishu/logs/bridge.log`; use that running UI instead of
+starting a second launcher. Both services run independently of the terminal.
 The bridge uses DSH's resolved default model, including the bundled default when
 the Web patch contains only UI settings. Restart `dsh-feishu.service` after model
 configuration changes and send `/new` to apply the default to a fresh conversation;
@@ -82,6 +94,10 @@ curl -fsSL https://raw.atomgit.com/wiseflow/osbi-net/raw/dev/client/install-atom
 bash /tmp/osbi-install.sh --tag v0.1.0 --proxy http://127.0.0.1:7890 \
   --github-proxy https://ghfast.top --wechat-container mimicwx-linux
 ```
+
+These changes apply to the next published tarball; updating an installer script
+does not change an existing release archive. The next release is planned for
+the next `dev` → `master` merge, with a new version/tag.
 
 Use `--root /absolute/program/path` to change the program directory. Optional
 runtime overrides belong in `~/osbi-client/service.env`, for example

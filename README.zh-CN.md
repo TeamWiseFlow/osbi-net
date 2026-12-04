@@ -37,7 +37,8 @@ Server 不根据材料推断或创建频道。多个频道可以共享 Schema／
 
 Ubuntu 22.04+ amd64 可使用 [tarball 快捷安装](client/README.zh-CN.md#快捷安装ubuntu-amd64)。
 安装完成即启动常驻 backend `osbi-client.service`，完全通过 `systemctl --user` 管理，
-同时从 npm 安装锁定的 DeepSeek Harness、启动 `dsh-feishu.service`，并将两个技能安装到 `~/.dsh/skills`。
+下一版 tarball 同时包含锁定的 DeepSeek Harness、`dsh-feishu` 及其生产 npm 依赖，
+启动 `dsh-feishu.service`，并将两个技能安装到 `~/.dsh/skills`。
 提供 GitHub 普通版和 AtomGit 国内版，均支持代理配置。
 
 在 Client 主机的仓库根目录执行：
