@@ -179,6 +179,17 @@ def _docker_cp(container, src, dst, timeout=CP_TIMEOUT):
             f"{proc.stderr.decode('utf-8', errors='replace').strip()}")
 
 
+def _docker_cat(container, src, dst, timeout=CP_TIMEOUT):
+    # Stream binary data without a TTY or buffering the whole database in memory.
+    with dst.open("wb") as output:
+        proc = subprocess.run(["docker", "exec", container, "cat", src],
+                              stdout=output, stderr=subprocess.PIPE, timeout=timeout)
+    if proc.returncode != 0:
+        raise MpScanError(
+            f"wechat-linux-container container '{container}' cat failed (rc={proc.returncode}): "
+            f"{proc.stderr.decode('utf-8', errors='replace').strip()}")
+
+
 def _discover_user_dir(container):
     """Find an account with a biz database, preferring the newest message directory."""
     try:
@@ -218,12 +229,20 @@ def json_loads(raw):
 def _copy_db(container, user_dir, tmp_dir):
     container_db = f"{user_dir}/{BIZ_DB_REL}"
     for suffix in ("", "-wal", "-shm"):
+        src = f"{container_db}{suffix}"
+        dst = tmp_dir / Path(src).name
         try:
-            _docker_cp(container, f"{container_db}{suffix}", str(tmp_dir))
-        except MpScanError:
-            if suffix:
-                continue  # -wal/-shm may not exist
-            raise
+            _docker_cp(container, src, str(tmp_dir))
+        except (MpScanError, subprocess.TimeoutExpired, OSError) as copy_error:
+            # Some Docker snapshotters cannot export files through docker cp.
+            try:
+                _docker_cat(container, src, dst)
+            except (MpScanError, subprocess.TimeoutExpired, OSError) as cat_error:
+                dst.unlink(missing_ok=True)
+                if suffix:
+                    continue  # -wal/-shm may not exist
+                raise MpScanError(
+                    f"{copy_error}; docker exec cat fallback failed: {cat_error}") from cat_error
     return tmp_dir / Path(BIZ_DB_REL).name
 
 
