@@ -26,6 +26,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/../../.." && pwd)"
 
+# Installation helpers update only their caller's PATH. Find their prepared
+# runtimes again when deployment is launched from a fresh terminal, and reuse
+# bundled Node/npm for tarball installations without changing shell profiles.
+export PATH="$PROJECT_ROOT/.osbi/bin:$PROJECT_ROOT/tools/node/bin:${OSBI_HOME:-$HOME/osbi-client}/current/tools/node/bin:$PATH"
+
 DSH_VERSION="0.2.2-rc.5"
 SOURCE="${DSH_FEISHU_SOURCE:-https://atomgit.com/wiseflow/codes.git}"
 REF="${DSH_FEISHU_REF:-feat/dsh}"

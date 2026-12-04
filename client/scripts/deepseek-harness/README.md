@@ -42,7 +42,15 @@ The bridge also treats Feishu card failures and `230001` as a durable text
 fallback: a fallback message is never updated as a card.
 
 Requirements: Ubuntu x86_64, Node >= 24.9, npm, git, user `systemctl --user`,
-and an OSBI venv at `<project>/.venv/bin/osbi-mcp`. The Web UI listens on
+and an OSBI venv at `<project>/.venv/bin/osbi-mcp`. The deployer searches
+`<project>/.osbi/bin`, `<project>/tools/node/bin`, and
+`${OSBI_HOME:-$HOME/osbi-client}/current/tools/node/bin` before the inherited
+`PATH`. Node/npm prepared by the source installer or runtime helper therefore
+remain discoverable in a fresh terminal. Deployment does not download Node or
+edit shell profiles; the selected Node path is recorded in the generated user
+service. Keep that runtime directory in place.
+
+The Web UI listens on
 `127.0.0.1:3080`; its tokenized URL is logged by the bridge (`[web]` lines in
 `journalctl --user -u dsh-feishu.service`). Add a provider/default model in the
 Web UI, restart the unit, then pick it in Feishu with `/model` (new sessions)
