@@ -37,15 +37,18 @@ def _source_commit():
 def create_app(data_dir=None, daemon=None):
     @asynccontextmanager
     async def lifespan(app):
+        app.state.shutdown_requested = asyncio.Event()
         active = daemon or Daemon(Path(data_dir or os.environ.get("OSBI_CLIENT_DATA", "~/.osbi/client")).expanduser())
         app.state.daemon = active
         try:
             await active.start()
             yield
         finally:
+            app.state.shutdown_requested.set()
             await active.close()
 
     app = FastAPI(title="OSBI Local Client", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.shutdown_requested = asyncio.Event()
     static = Path(__file__).with_name("static")
     # Keep the startup revision even if the checkout changes before a restart.
     commit = _source_commit()
@@ -172,14 +175,18 @@ def create_app(data_dir=None, daemon=None):
             raise HTTPException(400, "Invalid cursor")
         async def body():
             nonlocal cursor
-            while not await request.is_disconnected():
+            stopping = app.state.shutdown_requested
+            while not stopping.is_set() and not await request.is_disconnected():
                 batch = app.state.daemon.state.events(cursor)
                 for event in batch:
                     cursor = event["id"]
                     yield f"id: {cursor}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
                 if not batch:
                     yield ": keepalive\n\n"
-                    await asyncio.sleep(1)
+                    try:
+                        await asyncio.wait_for(stopping.wait(), timeout=1)
+                    except asyncio.TimeoutError:
+                        pass
         return StreamingResponse(body(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
 
     @app.api_route("/api/server/{path:path}", methods=["GET", "POST"])

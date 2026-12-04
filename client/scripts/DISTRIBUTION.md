@@ -127,7 +127,10 @@ The default layout is `~/osbi-client/releases/<tag>-<unique-id>` with a `current
 symlink. The backend unit executes `current/.venv/bin/osbi-client serve` directly. It pins
 the matching Node, browser package and asset directory; no shell startup script
 is used. `Restart=on-failure`, cgroup shutdown and a private umask apply to the
-whole backend process tree. Logs go to the user journal.
+whole backend process tree. Logs go to the user journal. On shutdown, the backend
+ends dashboard SSE streams before Uvicorn drains HTTP requests; draining is
+bounded to 10 seconds before normal daemon/state cleanup. The 60-second systemd
+stop timeout remains available for the complete process-tree shutdown.
 
 `dsh-feishu.service` runs the managed Node service adapter, which waits locally
 for valid bot credentials and project directories and then loads the bundled

@@ -635,6 +635,13 @@ and managed browser per deployment.
 
 ## Upgrade, Backup and Troubleshooting
 
+On SIGTERM or Ctrl+C, the backend closes dashboard event streams before waiting
+for HTTP requests to finish. HTTP draining has a 10-second deadline, followed by
+normal background-task and state cleanup. An open dashboard should not keep
+`systemctl --user stop osbi-client.service` waiting for its 60-second systemd
+stop timeout. When first upgrading an older running backend, close its dashboard
+tabs before stopping it; the new shutdown behavior takes effect after restart.
+
 Finish active collection/report work, stop the client backend and owned browser
 sessions, then back up the complete client state, including `client.db`, browser
 profiles, reports and ledgers. Update your checkout with a reviewed `dev` revision,

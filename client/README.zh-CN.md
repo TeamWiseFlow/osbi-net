@@ -516,6 +516,11 @@ bash client/scripts/deepseek-harness/run.sh
 
 ## 升级、备份与排障
 
+收到 SIGTERM 或 Ctrl+C 后，backend 会先结束 dashboard 事件流，再等待 HTTP 请求收尾。
+HTTP 排空最多等待 10 秒，之后正常清理后台任务和状态库。打开着的 dashboard 不应再让
+`systemctl --user stop osbi-client.service` 一直等到 systemd 的 60 秒停止超时。
+首次升级旧进程时，可先关闭其 dashboard 页面再停止服务；新的退出逻辑在重启后生效。
+
 等待采集／报告任务完成，停止 backend 及其拥有的浏览器会话，备份完整 Client 状态，
 包括 `client.db`、浏览器 Profile、报告和台账。更新到审阅后的 `dev` 版本；
 依赖、浏览器运行时代码或资源变化时重新运行安装脚本，再用原数据目录启动。

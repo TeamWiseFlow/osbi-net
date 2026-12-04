@@ -79,9 +79,9 @@ def main():
     weekly_backfill.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     if args.command == "serve":
-        import uvicorn
         from .app import create_app
-        uvicorn.run(create_app(Path(args.data).expanduser()), host="127.0.0.1", port=args.port)
+        from .http_server import serve
+        serve(create_app(Path(args.data).expanduser()), port=args.port)
         return
     routes = {"status": "/api/status", "config": "/api/config", "runs": "/api/runs", "channels": "/api/server/channels", "events": "/api/events"}
     method, body = "GET", None
