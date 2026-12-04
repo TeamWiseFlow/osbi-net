@@ -28,10 +28,11 @@ test('managed overlay pins standard for Web and ACP sessions', () => {
   assert.doesNotMatch(printed.stdout, /selectedDefault/);
 });
 
-test('deploy source check rejects a bridge without the preset or card fallback code', () => {
+test('deploy source check rejects a bridge without the preset, card fallback or V2 buttons', () => {
   const source = fs.readFileSync(SCRIPT, 'utf8');
   assert.match(source, /\[\[ -f "\$SRC\/standard-preset\.mjs" \]\]/);
   assert.match(source, /grep -q "cardSent"/);
+  assert.ok(source.includes("behaviors: [{ type: 'callback'"));
   assert.match(source, /render_overlay > "\$OVERLAY"/);
   assert.match(source, /chmod 600 "\$OVERLAY"/);
 });

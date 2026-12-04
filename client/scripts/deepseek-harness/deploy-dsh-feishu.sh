@@ -255,6 +255,8 @@ grep -q -- "'--profile', 'web'" "$SRC/feishu-dsh-bridge.mjs" \
   || die "来源 bridge 缺少 standard-preset.mjs；请推送 feat/dsh 或使用 --source 指向本地新代码"
 grep -q "cardSent" "$SRC/feishu-dsh-bridge.mjs" \
   || die "来源 bridge 缺少卡片失败降级逻辑（cardSent）；请推送 feat/dsh 或使用 --source 指向本地新代码"
+grep -Fq "behaviors: [{ type: 'callback'" "$SRC/feishu-dsh-bridge.mjs" \
+  || die "来源 bridge 仍使用 1.0 卡片 action 容器；请推送 feat/dsh 或使用 --source 指向本地新代码"
 
 # 1. Remove the existing same-name user service (and its drop-ins). This stops
 #    the old bridge, its ACP child and the current Feishu turn.
