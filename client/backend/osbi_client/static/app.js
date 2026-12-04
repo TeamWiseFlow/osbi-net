@@ -693,11 +693,11 @@ async function reportsPage(version) {
       renderTargets();
     } }, t("+ Add delivery target"));
     targetList.replaceChildren(
-      el("p", { class: "hint" }, t("wechat-linux-container and Awada are available. WeCom webhooks are reserved and return not_implemented. wechat-linux-container does not support files. Secrets are write-only; blank preserves stored values.")),
+      el("p", { class: "hint" }, t("wechat-linux-container sends text. Awada and WeCom webhooks send text and files. Secrets are write-only; blank preserves stored values.")),
       ...profile.targets.map((target, index) => {
         const type = el("select", {}, el("option", { value: "wechat-linux-container" }, t("wechat-linux-container")),
                         el("option", { value: "awada" }, "Awada"),
-                        el("option", { value: "wecom-webhook" }, t("WeCom webhook (not implemented)")));
+                        el("option", { value: "wecom-webhook" }, t("WeCom webhook")));
         type.value = target.type;
         type.addEventListener("change", () => { target.type = type.value; target.config = {}; renderTargets(); });
         const fields = [field(t("Target ID"), bindValue(target, "id", el("input", { value: target.id }))),
@@ -716,8 +716,12 @@ async function reportsPage(version) {
           configFields.push(field(t("File channel ID"), el("input", { value: target.config.fileChannelId || "", "oninput": event => target.config.fileChannelId = event.target.value }), t("Optional: delivery channel for weekly DOCX files.")));
         } else {
           configFields.push(field("Webhook URL", el("input", { type: "text", autocomplete: "off", style: "-webkit-text-security: disc", placeholder: target.config.webhookConfigured ? t("Configured; leave blank to keep") : "https://qyapi.weixin.qq.com/...", "oninput": event => target.config.webhookUrl = event.target.value })));
-          configFields.push(field(t("Mentions"), el("input", { value: target.config.mentioned || "", "oninput": event => target.config.mentioned = event.target.value })));
-          configFields.push(field(t("Message type"), el("input", { value: target.config.msgType || "text", "oninput": event => target.config.msgType = event.target.value })));
+          configFields.push(field(t("Mentions"), el("input", { value: target.config.mentioned || "", "oninput": event => target.config.mentioned = event.target.value }), t("Optional: user IDs separated by commas, or @all. Mentions appear only in the first message.")));
+          const msgType = el("select", {}, el("option", { value: "text" }, t("Plain text")),
+                             el("option", { value: "markdown" }, "Markdown"));
+          msgType.value = target.config.msgType || "text";
+          msgType.addEventListener("change", () => target.config.msgType = msgType.value);
+          configFields.push(field(t("Message type"), msgType, t("Long messages are split automatically. Weekly DOCX delivery uses the same webhook.")));
         }
         return el("div", { class: "source-card target-card" },
           el("div", { class: "row" }, type, el("label", { class: "row hint" }, enabled, t("Enabled")),
@@ -780,6 +784,16 @@ async function reportsPage(version) {
       if (delivery) notes.push(delivery.dryRun ? t("Dry-run, not sent") : (delivery.sent ? t("Text sent") : t("Text not sent{reason}", { reason: delivery.message ? ": " + delivery.message : "" })));
       const fileDelivery = details.fileDelivery;
       if (fileDelivery) notes.push(fileDelivery.sent ? t("File sent") : t("File not sent{reason}", { reason: fileDelivery.message ? ": " + fileDelivery.message : "" }));
+      for (const batch of [delivery, fileDelivery]) {
+        for (const target of batch?.targets || []) {
+          const progress = Number.isInteger(target.partsTotal)
+            ? t("{sent}/{total} parts sent", { sent: target.partsSent || 0, total: target.partsTotal }) : "";
+          const result = target.sent
+            ? (target.operation === "send_file" ? t("File sent") : t("Text sent"))
+            : t("Error: ") + (target.message || batch.message || "");
+          notes.push(`${target.label || target.targetId}: ${result}${progress ? " · " + progress : ""}`);
+        }
+      }
       return el("div", { class: "report-log-row" + (item.level === "error" ? " error" : "") },
         el("div", { class: "report-log-head" }, el("span", { class: "report-log-time" }, (item.at || "").replace("T", " ")),
           el("span", { class: "report-log-message" }, item.message)),

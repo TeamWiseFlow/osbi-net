@@ -380,7 +380,24 @@ DOCX 导出失败时仍保留 Markdown／TXT 及相应诊断。
 
 - wechat-linux-container：支持文本，配置地址、群名、Token 或私有配置文件；文件发送返回 `file_not_supported`。
 - Awada：支持文本及 DOCX，配置私有配置路径和频道 ID；文件可使用独立频道。
-- 企业微信 hook：预留，发送返回 `not_implemented`。
+- 企业微信群 Webhook：支持文本／Markdown 摘要与 DOCX 文件；配置群 Webhook 地址即可，
+  无需创建自建应用、维护 access token 或部署消息接收服务。
+
+企业微信配置方法：在目标内部群创建“消息推送”（原“群机器人”），然后在
+**任务产出 → 发送目标**中选择**企业微信 hook**，粘贴
+`https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...` 地址，选择**纯文本**
+（默认）或 **Markdown**。可在**提及**中填写逗号分隔的成员用户 ID，或填写 `@all`。
+启用并保存目标后，在任务中选中它的 ID；发送周报附件还需启用**发送 DOCX 文件**。
+文本与文件发到同一个群。地址只写不读，省略或留空会保留原值；删除目标会删除其保存的凭据。
+
+长消息按 UTF-8 字节边界自动分段，并优先在换行处分段：纯文本每条最多 2048 字节，
+Markdown 每条最多 4096 字节。仅在第一段中提及成员。同一 backend 中，相同 Webhook
+的所有目标、文本和文件消息共用每分钟最多 20 条的滑动窗口限速，因此长报告可能需要等待。
+其他客户端使用同一 Webhook 时，也会占用企业微信侧的配额。
+DOCX 先上传再发送，普通文件必须大于 5 字节且不超过 20 MiB；不跨 Webhook 复用素材 ID。
+接口错误或部分发送会记录为发送失败，并附已发送／总分段数；不会自动重发已经接受的分段。
+请求超时时，实际送达状态可能不确定，手动重试前请先查看群内记录。
+详见[企业微信官方 Webhook 文档](https://developer.work.weixin.qq.com/document/path/99110)。
 
 微信目标的 `type` 为 `wechat-linux-container`。可选的私有 JSON 使用
 `wechat-linux-container` 节，字段为 `base_url`、`token`、`window`。

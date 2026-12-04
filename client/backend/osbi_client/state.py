@@ -18,13 +18,24 @@ def _merge_target_secrets(old_profiles, new_profiles):
         for target in profile.get('targets', []):
             target = dict(target)
             config = dict(target.get('config') or {})
-            old_config = (old_targets.get(target.get('id')) or {}).get('config') or {}
-            for key in ('token', 'webhookUrl', 'webhook_url'):
-                if config.get(key) in (None, ''):
-                    if old_config.get(key) not in (None, ''):
-                        config[key] = old_config[key]
-                    else:
-                        config.pop(key, None)
+            old_target = old_targets.get(target.get('id')) or {}
+            old_config = ((old_target.get('config') or {})
+                          if old_target.get('type') == target.get('type') else {})
+            secret_keys = (('token',) if target.get('type') == 'wechat-linux-container' else
+                           ('webhookUrl', 'webhook_url') if target.get('type') == 'wecom-webhook' else ())
+            if secret_keys:
+                if target.get('type') == 'wecom-webhook':
+                    for key in secret_keys:
+                        if isinstance(config.get(key), str):
+                            config[key] = config[key].strip()
+                value = next((config[key] for key in secret_keys if config.get(key) not in (None, '')), None)
+                if value is None:
+                    value = next((old_config[key] for key in secret_keys
+                                  if old_config.get(key) not in (None, '')), None)
+                for key in secret_keys:
+                    config.pop(key, None)
+                if value is not None:
+                    config[secret_keys[0]] = value
             config.pop('tokenConfigured', None)
             config.pop('tokenSuffix', None)
             config.pop('webhookConfigured', None)

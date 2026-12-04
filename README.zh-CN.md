@@ -75,7 +75,8 @@ TopNews／Weeklyreport 支持手动和定时生成。在“查询设置”配置
 服务地址与模型名称初始为空，配置后自行启用。新报告方案不带预设 Section 或任务板块。
 安装程序不安装模型服务器。
 模型失败回退到确定性格式化。Dry-run 仍保存本地文件；实际发送需要配置并启用目标，且关闭 Dry-run。
-wechat-linux-container 支持文本，Awada 支持文本／文件，企业微信 hook 尚未实现。
+wechat-linux-container 支持文本；Awada 和企业微信群 Webhook 支持文本与文件。
+企业微信只需配置群 Webhook 地址，无需创建自建应用或部署消息接收服务。
 
 Weeklyreport 的 **DOCX 文件名** 按方案配置，每次固定追加 `_{YYYYMMDD}.docx`，
 例如 `部门周报_20261125.docx`，日期为生成当天。名称适用于本地文件、列表、下载和发送；

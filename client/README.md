@@ -470,7 +470,29 @@ Manage **Delivery targets** in **Outputs**, then select target IDs in the task:
   File delivery currently returns `file_not_supported`.
 - Awada: text and DOCX delivery; configure its private config path and channel IDs.
   An optional file channel can differ from the text channel.
-- WeCom webhook: reserved; sending returns `not_implemented`.
+- WeCom group webhook: text/Markdown summaries and DOCX files; configure the group's
+  webhook URL. No custom application, access token or inbound callback is needed.
+
+For WeCom, create a message push (formerly a group robot) in the intended internal
+group, then choose **WeCom webhook** in **Outputs → Delivery targets**. Paste its
+`https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...` URL, choose **Plain text**
+(default) or **Markdown**, and optionally enter comma-separated member user IDs or
+`@all` in **Mentions**. Enable the target, save it, and select its ID in the task.
+For weekly attachments, also enable **Send DOCX file**. Text and files go to the
+same group. The URL is write-only; an omitted/blank value preserves the stored URL.
+Remove the target to remove its stored credential.
+
+Text is split at UTF-8 boundaries, preferring line breaks: 2048 bytes per plain
+text message or 4096 bytes per Markdown message. Mentions appear only in the first
+part. This backend shares a rolling 20-messages-per-minute budget for each webhook
+across targets and text/file sends; large reports can therefore take longer to
+deliver. Other clients using the same webhook share the provider's quota too.
+DOCX is uploaded immediately before sending; ordinary files must be larger than
+5 bytes and at most 20 MiB. Uploaded media IDs are not reused across webhooks.
+Provider errors and partially sent reports are recorded as failed delivery with
+part counts; earlier accepted parts are not resent automatically. A timeout can
+leave delivery uncertain, so check the group before manually retrying.
+See the [official webhook documentation](https://developer.work.weixin.qq.com/document/path/99110).
 
 The WeChat target's `type` is `wechat-linux-container`. Optional private JSON
 uses a `wechat-linux-container` section containing `base_url`, `token` and

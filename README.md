@@ -87,8 +87,9 @@ and it is disabled until configured. Fresh report profiles have no sections or t
 boards. The installer does not install a model server. Model
 failure falls back to deterministic formatting. Outputs are saved locally even
 in dry-run mode. Actual delivery requires configured, enabled targets and dry-run
-off: wechat-linux-container supports text, Awada supports text/files, and WeCom webhooks remain
-unimplemented.
+off: wechat-linux-container supports text; Awada and WeCom group webhooks support
+text and files. WeCom needs only a group webhook URL, without a custom application
+or an inbound callback server.
 
 Weeklyreport's **DOCX filename** is configurable per profile. The generator always
 appends `_{YYYYMMDD}.docx`, for example `Council weekly_20261125.docx`, using the

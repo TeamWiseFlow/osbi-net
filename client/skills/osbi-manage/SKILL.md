@@ -337,7 +337,7 @@ Each `targets[]` entry has stable `id`, `type`, display `label`, `enabled`
 | --- | --- |
 | `wechat-linux-container` | `baseUrl`: HTTP API base, default `http://127.0.0.1:8899`; `window`: exact destination chat/group name; `token`: write-only API Bearer token; `configPath`: optional private provider JSON. Text only; DOCX returns `file_not_supported`. |
 | `awada` | `configPath`: private Awada relay/publisher JSON; `channelId`: text destination; `fileChannelId`: file destination, falls back to `channelId`. IDs are strings. Supports text/files. Set an explicit destination rather than relying on development defaults. |
-| `wecom-webhook` | Reserved settings include write-only `webhookUrl`, `mentioned`, `msgType`; sending returns `not_implemented`. Do not present it as working delivery. |
+| `wecom-webhook` | `webhookUrl`: write-only official HTTPS group webhook URL; `msgType`: `text` (default) or `markdown`; `mentioned`: comma-separated member user IDs or `@all` (a string list is also accepted). Supports summaries and weekly DOCX files to the same group. No custom app or receiving endpoint is needed. |
 
 For `wechat-linux-container`, nonempty target values override environment/file
 defaults. Otherwise resolution is `WECHAT_LINUX_CONTAINER_BASE_URL`,
@@ -347,6 +347,19 @@ loopback/empty defaults. Missing token/window skips sending. `base_url` and
 `config_path` are accepted target aliases; Awada also accepts `channel_id` and
 `file_channel_id`. Prefer camelCase. Readback masks secrets using
 `tokenConfigured`/`tokenSuffix` or `webhookConfigured`.
+
+WeCom also accepts `webhook_url`; prefer `webhookUrl`. Blank/omitted credentials
+keep the stored value for the same target ID and type. Remove a target to delete
+its credential. Saving does not send a test message. Enable the target, select
+it in `targetIds`, turn off task dry-run for intended delivery, and set weekly
+`sendFile: true` for DOCX attachments. Plain text/Markdown split at 2048/4096 UTF-8
+bytes, with mentions only in the first part. The backend shares a rolling
+20-message/minute budget per webhook across targets and text/file sends. Other
+clients using the same webhook consume the provider's quota independently.
+Files must be >5 bytes and <=20 MiB; upload and send use the same webhook.
+Provider errors and partial sends return `sent: false`; `partsSent`/`partsTotal`
+describe text progress. Sends are not retried automatically, including timeouts
+where provider acceptance is unknown. Check the group before a manual retry.
 
 ## Monitor and interact
 

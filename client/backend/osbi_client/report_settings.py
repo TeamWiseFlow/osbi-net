@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import Field, field_validator, model_validator
 from osbi_contracts.models import StrictModel
+from .push_wecom_webhook import MESSAGE_TYPES, parse_mentions, validate_webhook_url
 
 DEFAULT_TIMEZONE = "Asia/Shanghai"
 DEFAULT_DOCX_FILENAME = "基层工作动态回顾与热点展望"
@@ -172,7 +173,19 @@ class ReportTarget(StrictModel):
     @model_validator(mode="after")
     def validate_config(self):
         if self.type == "wecom-webhook":
-            # Reserved and not implemented; stored but never sendable yet.
+            allowed = {"webhookUrl", "webhook_url", "webhookConfigured", "mentioned", "msgType"}
+            unknown = set(self.config) - allowed
+            if unknown:
+                raise ValueError(f"Unknown WeCom target fields: {sorted(unknown)}")
+            config = dict(self.config)
+            webhook = config.pop("webhook_url", "")
+            config["webhookUrl"] = validate_webhook_url(config.get("webhookUrl") or webhook or "")
+            config.pop("webhookConfigured", None)
+            config["msgType"] = config.get("msgType") or "text"
+            if config["msgType"] not in MESSAGE_TYPES:
+                raise ValueError("WeCom msgType must be text or markdown")
+            config["mentioned"] = ", ".join(parse_mentions(config.get("mentioned")))
+            self.config = config
             return self
         if self.type == "wechat-linux-container":
             allowed = {"baseUrl", "base_url", "window", "token", "configPath", "config_path",
@@ -186,13 +199,14 @@ class ReportTarget(StrictModel):
 
     def public_config(self) -> dict:
         config = dict(self.config)
-        for name in ("token", "webhookUrl", "webhook_url"):
-            value = config.pop(name, None)
-            if name == "token" and self.type == "wechat-linux-container":
-                config["tokenConfigured"] = bool(value)
-                config["tokenSuffix"] = value[-4:] if value else ""
-            elif self.type == "wecom-webhook":
-                config["webhookConfigured"] = bool(value)
+        token = config.pop("token", None)
+        webhook = config.pop("webhookUrl", None)
+        webhook_alias = config.pop("webhook_url", None)
+        if self.type == "wechat-linux-container":
+            config["tokenConfigured"] = bool(token)
+            config["tokenSuffix"] = token[-4:] if token else ""
+        elif self.type == "wecom-webhook":
+            config["webhookConfigured"] = bool(webhook or webhook_alias)
         return dict(id=self.id, type=self.type, label=self.label, enabled=self.enabled,
                     config=config)
 

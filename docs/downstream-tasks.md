@@ -103,8 +103,12 @@ backend's configured task timezone. Source capture schedules are independent:
 collect evidence in advance and account for the server's ontology batch timing.
 
 Dry-run generates files without sending. Turn it off only for intended delivery
-to enabled targets: wechat-linux-container sends text, Awada sends text/files, and WeCom webhook
-is reserved. Saving settings does not send a test message. Reports and ledgers
+to enabled targets: wechat-linux-container sends text; Awada and WeCom webhooks
+send text/files. WeCom needs a group webhook URL and supports `msgType: text`
+or `markdown`, optional comma-separated `mentioned` user IDs/`@all`, and weekly
+DOCX attachments to the same group. Text is split by UTF-8 byte limits, with a
+shared per-webhook 20-per-minute send budget in the backend. Saving settings
+does not send a test message. Reports and ledgers
 remain under `<client-state>/reports/`.
 
 ## DOCX Names and Delivery
