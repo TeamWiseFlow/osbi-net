@@ -70,12 +70,6 @@ selected registry. `--dry-run` only prints paths and the plan; it does not
 validate prerequisites. The script stops the bridge, so run it from a
 terminal, not from the Feishu session it hosts.
 
-Bridge preparation adjusts the known initialization-timeout regression's
-60 ms fixture deadline to 1500 ms so cold Node processes can record both
-initialization attempts. The adjustment is limited to that test's injected
-configuration; every assertion and the full offline suite remain enabled.
-The production request-timeout configuration is independent of this fixture.
-
 Overlay regression test (no service changes):
 
 ```sh

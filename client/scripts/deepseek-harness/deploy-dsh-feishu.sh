@@ -364,26 +364,6 @@ fi
 rm -f -- "$TARGET/deploy.sh" "$TARGET/deploy.test.mjs" "$TARGET/setup-service.mjs" \
   "$TARGET/acp.patch.yml" "$TARGET/steer.patch.yml" "$TARGET/smoke-steer.mjs" \
   "$TARGET/smoke3-perm.mjs"
-# The upstream timeout regression includes Node process startup in its 60 ms
-# deadline. Allow a cold child to record initialize before timing it out;
-# retain the complete test and every assertion, including retry/busy cleanup.
-node - "$TARGET/bridge.test.mjs" <<'NODE'
-const fs = require('node:fs');
-const file = process.argv[2];
-if (!fs.existsSync(file)) process.exit(0);
-const source = fs.readFileSync(file, 'utf8');
-const marker = "test('initialization timeouts release busy state and permit retry'";
-const start = source.indexOf(marker);
-if (start < 0) process.exit(0);
-const end = source.indexOf('\n});', start);
-if (end < 0) process.exit(0);
-const block = source.slice(start, end);
-const original = '{ hangInitialize: true, config: { requestTimeoutMs: 60 } }';
-if (!block.includes(original)) process.exit(0);
-const fixed = block.replace(original, '{ hangInitialize: true, config: { requestTimeoutMs: 1500 } }');
-fs.writeFileSync(file, source.slice(0, start) + fixed + source.slice(end));
-console.log('Adjusted bridge timeout regression for cold Node startup (1500 ms); all assertions remain enabled.');
-NODE
 (cd -- "$TARGET" && npm ci --no-audit --no-fund --registry="$NPM_REGISTRY")
 (cd -- "$TARGET" && npm test)
 
