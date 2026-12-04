@@ -93,6 +93,56 @@ WAYLAND_DISPLAY XAUTHORITY` from a desktop terminal, then restart the service.
 The release must first be built and published; source mirroring alone does not
 copy release attachments to AtomGit. See [distribution and publishing](scripts/DISTRIBUTION.md).
 
+### Reuse a Tarball Runtime with Current Source
+
+When a source installation cannot complete its downloads, use the domestic
+tarball installer to prepare Python, Node, browser resources and dependencies,
+then bind the installed Python environment to the current `dev` checkout. The
+backend, dashboard and MCP will load source code while retaining the tarball's
+compiled browser runtime. Keep both directories in place.
+
+Use this route only when the source's Python requirements and browser runtime
+are compatible with the installed release. The current `dev` requirements and
+browser source match `v0.1.0`; later dependency/browser changes need their own
+upgrade (compatibility checked on 2026-12-04). From an up-to-date `~/osbi-net`
+checkout, using default install paths:
+
+```bash
+bash client/install-atomgit.sh --tag v0.1.0
+```
+
+After that succeeds, stop the two services and install the source editable in
+the tarball's venv. `--no-deps` retains the installed runtime dependencies;
+pip may fetch small build dependencies from the specified domestic mirror.
+This step does not rebuild the browser:
+
+```bash
+systemctl --user stop osbi-client.service dsh-feishu.service &&
+PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ \
+  "$HOME/osbi-client/current/.venv/bin/python" -m pip install --no-deps -e "$HOME/osbi-net" &&
+"$HOME/osbi-client/current/.venv/bin/python" \
+  "$HOME/osbi-net/client/scripts/deepseek-harness/install.py" &&
+systemctl --user start osbi-client.service
+```
+
+The tarball backend unit already selects its browser and Node paths, so retain
+that unit. Deploy the new Feishu bridge using the same venv's MCP executable
+and already installed DSH host:
+
+```bash
+OSBI_MCP="$HOME/osbi-client/current/.venv/bin/osbi-mcp" \
+DSH_RUNTIME="$HOME/osbi-client/current/tools/dsh" \
+  bash "$HOME/osbi-net/client/scripts/deepseek-harness/deploy-dsh-feishu.sh"
+```
+
+An exact DSH version match skips reinstalling the host. The bridge source still
+comes from AtomGit and its dependencies from the configured npm mirror; the
+tarball installation also needs its documented package/asset downloads.
+This route reduces downloads and uses domestic routing rather than providing
+an entirely offline installation. Future Python/static-only changes need source
+sync and a restart of the backend and bridge. Re-running a tarball upgrade
+switches venvs; repeat the editable binding and bridge deployment afterward.
+
 ### Source Installation
 
 Use a separate checkout and data directory for each client deployment. Linux

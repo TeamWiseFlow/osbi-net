@@ -41,7 +41,7 @@ CONFIG="${FEISHU_DSH_CONFIG:-$HOME/.dsh-feishu/config.json}"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 SERVICE="dsh-feishu.service"
 PORT="${DSH_FEISHU_PORT:-3080}"
-OSBI_MCP="$PROJECT_ROOT/.venv/bin/osbi-mcp"
+OSBI_MCP="${OSBI_MCP:-$PROJECT_ROOT/.venv/bin/osbi-mcp}"
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
 export npm_config_registry="$NPM_REGISTRY"
 export npm_config_replace_registry_host=always
@@ -59,7 +59,7 @@ usage() {
   -h, --help                   显示帮助
 
 环境变量: DSH_FEISHU_SOURCE / DSH_FEISHU_TARGET / DSH_HOME / DSH_RUNTIME /
-          FEISHU_DSH_CONFIG / DSH_FEISHU_PORT / NPM_REGISTRY
+          FEISHU_DSH_CONFIG / DSH_FEISHU_PORT / NPM_REGISTRY / OSBI_MCP
 EOF
 }
 
@@ -98,6 +98,7 @@ DSH_HOME="$(expand_path "$DSH_HOME")"
 DSH_RUNTIME="$(expand_path "$DSH_RUNTIME")"
 CONFIG="$(expand_path "$CONFIG")"
 SOURCE="$(expand_path "$SOURCE")"
+OSBI_MCP="$(expand_path "$OSBI_MCP")"
 [[ "$PORT" =~ ^[0-9]+$ ]] || die "DSH_FEISHU_PORT 必须是数字: $PORT"
 
 # One managed overlay for one official web profile. It carries deployment facts
@@ -209,7 +210,7 @@ need git
 need tar
 need systemctl
 need loginctl
-[[ -x "$OSBI_MCP" ]] || die "找不到 OSBI MCP: $OSBI_MCP（先运行 client/scripts/install.sh）"
+[[ -x "$OSBI_MCP" ]] || die "找不到 OSBI MCP: $OSBI_MCP（源码安装运行 client/scripts/install.sh；复用 tarball 可设置 OSBI_MCP）"
 
 node -e '
 const [major, minor] = process.versions.node.split(".").map(Number);
@@ -453,6 +454,7 @@ say "写入用户服务"
 mkdir -p -- "$UNIT_DIR"
 NODE_BIN="$(command -v node)"
 NODE_DIR="$(dirname -- "$NODE_BIN")"
+MCP_BIN_DIR="$(dirname -- "$OSBI_MCP")"
 sd_escape() {
   local v="${1//\\/\\\\}"
   v="${v//\"/\\\"}"
@@ -478,7 +480,7 @@ env_line() { printf 'Environment="%s=%s"\n' "$1" "$(sd_escape "$2")"; }
   env_line DSH_INSTALL_DIR "$DSH_INSTALL_DIR"
   env_line FEISHU_DSH_CONFIG "$CONFIG"
   env_line FEISHU_DSH_LOG_DIR "$LOG_DIR"
-  env_line PATH "$NODE_DIR:$PROJECT_ROOT/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+  env_line PATH "$NODE_DIR:$MCP_BIN_DIR:/usr/local/bin:/usr/bin:/bin"
   printf 'ExecStartPre=/bin/mkdir -p %s\n' "$(sd_quote "$LOG_DIR")"
   printf 'ExecStart=%s %s\n' "$(sd_quote "$NODE_BIN")" "$(sd_quote "$TARGET/feishu-dsh-bridge.mjs")"
   printf '%s\n' \

@@ -42,7 +42,12 @@ The bridge also treats Feishu card failures and `230001` as a durable text
 fallback: a fallback message is never updated as a card.
 
 Requirements: Ubuntu x86_64, Node >= 24.9, npm, git, user `systemctl --user`,
-and an OSBI venv at `<project>/.venv/bin/osbi-mcp`. The deployer searches
+and an installed OSBI MCP executable. It defaults to
+`<project>/.venv/bin/osbi-mcp`; set `OSBI_MCP` to reuse a tarball venv after
+binding it to current source as described in the
+[client manual](../../README.md#reuse-a-tarball-runtime-with-current-source).
+The MCP executable's directory is also added to the generated service's PATH.
+The deployer searches
 `<project>/.osbi/bin`, `<project>/tools/node/bin`, and
 `${OSBI_HOME:-$HOME/osbi-client}/current/tools/node/bin` before the inherited
 `PATH`. Node/npm prepared by the source installer or runtime helper therefore
@@ -58,7 +63,11 @@ or `/new` (existing chats keep their recorded model).
 
 npm packages are fetched from the Aliyun mirror `https://registry.npmmirror.com`
 (override with `NPM_REGISTRY`). `--source`, `--target`, `--dsh-home` and `--ref`
-override defaults; `--dry-run` only checks prerequisites. The script stops the bridge, so run it from a
+override defaults. `DSH_RUNTIME` can point to an existing
+`~/osbi-client/current/tools/dsh` installation; an exact DSH version match skips
+installing the host again. Bridge dependencies still use `npm ci` through the
+selected registry. `--dry-run` only prints paths and the plan; it does not
+validate prerequisites. The script stops the bridge, so run it from a
 terminal, not from the Feishu session it hosts.
 
 Overlay regression test (no service changes):
@@ -71,8 +80,10 @@ bash deploy-dsh-feishu.sh --print-overlay
 
 ## Ubuntu tarball installation (legacy)
 
-The tarball installer still uses the old two-service layout. For existing
-machines, run `deploy-dsh-feishu.sh` after upgrading the tarball to migrate.
+The tarball installer includes an earlier bridge layout. To keep its installed
+Python/Node/browser resources while running current client source and the new
+bridge, follow [Reuse a tarball runtime with current source](../../README.md#reuse-a-tarball-runtime-with-current-source),
+including its `OSBI_MCP` and `DSH_RUNTIME` overrides.
 
 For the default installation, `bash ~/osbi-client/current/client/scripts/deepseek-harness/run.sh`
 opens the managed DSH Web profile for model setup. The bridge shares `~/.dsh`

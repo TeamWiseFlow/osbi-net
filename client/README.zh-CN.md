@@ -79,6 +79,47 @@ bash /tmp/osbi-install.sh --tag v0.1.0 --proxy http://127.0.0.1:7890 \
 使用前需要构建并发布 release；代码镜像同步不会自动复制 AtomGit release 附件。
 参见[分发与发布说明](scripts/DISTRIBUTION.md)。
 
+### 复用 tarball 环境运行最新源码
+
+源码安装因网络问题无法完成下载时，可以先用国内线路的 tarball 安装器准备 Python、Node、
+浏览器资源与依赖，再将已安装的 Python 环境绑定到最新 `dev` 源码。backend、界面和 MCP
+加载源码，浏览器则继续使用 tarball 已编译的运行时。两个目录都需要保留。
+
+此方法要求源码的 Python 依赖与浏览器运行时兼容已安装发行版。目前 `dev` 的依赖声明和
+浏览器源码与 `v0.1.0` 一致（2026-12-04 核对）；以后若依赖或浏览器变化，需要另外升级。在已更新的
+`~/osbi-net` 源码目录执行，以下使用默认安装路径：
+
+```bash
+bash client/install-atomgit.sh --tag v0.1.0
+```
+
+成功后停止两个服务，用 tarball 的 Python 虚拟环境执行 editable 源码安装。
+`--no-deps` 保留已安装的运行依赖；pip 可能从指定的国内镜像下载少量构建依赖。
+这一步不重新编译浏览器：
+
+```bash
+systemctl --user stop osbi-client.service dsh-feishu.service &&
+PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ \
+  "$HOME/osbi-client/current/.venv/bin/python" -m pip install --no-deps -e "$HOME/osbi-net" &&
+"$HOME/osbi-client/current/.venv/bin/python" \
+  "$HOME/osbi-net/client/scripts/deepseek-harness/install.py" &&
+systemctl --user start osbi-client.service
+```
+
+tarball 生成的 backend 服务已经配置好浏览器与 Node 路径，因此继续保留该服务配置。
+部署新版飞书桥接时，显式复用这套虚拟环境的 MCP 和已经安装的 DSH 主程序：
+
+```bash
+OSBI_MCP="$HOME/osbi-client/current/.venv/bin/osbi-mcp" \
+DSH_RUNTIME="$HOME/osbi-client/current/tools/dsh" \
+  bash "$HOME/osbi-net/client/scripts/deepseek-harness/deploy-dsh-feishu.sh"
+```
+
+DSH 版本完全匹配时会跳过主程序重装。桥接源码仍从 AtomGit 获取，桥接依赖仍从配置的 npm
+镜像安装；tarball 安装本身也需要其文档所述的包和浏览器资源下载。这条路线通过复用环境和
+国内线路减少下载，不是完全离线安装。以后只有 Python／静态界面改动时，更新源码并重启
+backend 与桥接即可。再次升级 tarball 会切换虚拟环境，之后需要重做源码绑定和桥接部署。
+
 ### 源码安装
 
 每个 Client 部署使用独立的 checkout 和数据目录。已验证环境为 Linux x86_64。
