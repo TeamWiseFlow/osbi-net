@@ -10,6 +10,51 @@ from urllib.parse import urlsplit
 import httpx
 
 _usage_observer = ContextVar('llm_usage_observer', default=None)
+PROVIDER_ERROR_MESSAGE_LIMIT = 2000
+PROVIDER_ERROR_CODE_LIMIT = 200
+
+
+def _provider_text(value, api_key, limit):
+    """Bound provider diagnostics and remove credentials before logging them."""
+    if not isinstance(value, str):
+        return None
+    if api_key:
+        value = value.replace(api_key, '[redacted]')
+    value = re.sub(r'\bBearer\s+[^\s\"\'<>]+', 'Bearer [redacted]', value, flags=re.I)
+    value = re.sub(r'(https?://)[^/\s@]+@', r'\1[redacted]@', value)
+    value = re.sub(
+        r'((?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[\"\']?\s*[=:]\s*)[\"\']?[^\s\"\'<>&,;]+',
+        r'\1[redacted]', value, flags=re.I)
+    value = re.sub(r'[\x00-\x1f\x7f]', ' ', value)
+    return value.strip()[:limit] or None
+
+
+def _provider_error_details(response, api_key):
+    """Read error fields, not the request or arbitrary JSON response contents."""
+    code = detail = None
+    try:
+        body = response.json()
+    except ValueError:
+        detail = response.text
+    else:
+        if isinstance(body, dict):
+            error = body.get('error')
+            nested = error if isinstance(error, dict) else {}
+            code = nested.get('code', body.get('code'))
+            detail = (nested.get('message') or nested.get('detail')
+                      or body.get('message') or body.get('detail')
+                      or (error if isinstance(error, str) else None))
+        elif isinstance(body, str):
+            detail = body
+    if type(code) not in (str, int):
+        code = None
+    elif isinstance(code, str):
+        code = _provider_text(code, api_key, PROVIDER_ERROR_CODE_LIMIT)
+    elif len(str(code)) > PROVIDER_ERROR_CODE_LIMIT:
+        code = str(code)[:PROVIDER_ERROR_CODE_LIMIT]
+    detail = _provider_text(detail, api_key, PROVIDER_ERROR_MESSAGE_LIMIT)
+    reason = _provider_text(response.reason_phrase, api_key, PROVIDER_ERROR_MESSAGE_LIMIT)
+    return code, detail or reason or 'Upstream request rejected'
 
 
 @contextmanager
@@ -119,9 +164,6 @@ class LLMClient:
 
     async def _post(self, payload):
         observer = _usage_observer.get()
-        if observer is None:
-            return await self.client.post(self.base_url + '/chat/completions',
-                headers={'Authorization': f'Bearer {self.api_key}'}, json=payload)
         event = dict(provider=urlsplit(self.base_url).hostname, model=payload['model'],
                      requested_model=payload['model'], prompt_tokens=None,
                      completion_tokens=None, total_tokens=None, http_status=None,
@@ -130,6 +172,13 @@ class LLMClient:
             response = await self.client.post(self.base_url + '/chat/completions',
                 headers={'Authorization': f'Bearer {self.api_key}'}, json=payload)
             event['http_status'] = response.status_code
+            if not response.is_success:
+                code, detail = _provider_error_details(response, self.api_key)
+                event['provider_error_code'] = str(code) if code is not None else None
+                event['error_message'] = detail
+                logging.getLogger(__name__).warning(
+                    'LLM upstream rejected request provider=%s model=%s status=%s code=%s message=%s',
+                    event['provider'], event['model'], response.status_code, code, detail)
             try:
                 body = response.json()
                 usage = body.get('usage') or {}
@@ -149,10 +198,11 @@ class LLMClient:
             event['error_code'] = type(error).__name__
             raise
         finally:
-            try:
-                await observer(event)
-            except Exception:
-                logging.getLogger(__name__).warning('LLM usage delivery failed; execution is unaffected')
+            if observer is not None:
+                try:
+                    await observer(event)
+                except Exception:
+                    logging.getLogger(__name__).warning('LLM usage delivery failed; execution is unaffected')
 
     async def _request(self, messages, model):
         for attempt in range(3):
@@ -179,16 +229,7 @@ class LLMClient:
                 await asyncio.sleep(20 * 2 ** attempt)
             except httpx.HTTPStatusError as error:
                 status = error.response.status_code
-                code = detail = None
-                try:
-                    payload = error.response.json()
-                    if isinstance(payload, dict):
-                        code = payload.get('code')
-                        detail = payload.get('message') or payload.get('error')
-                        if isinstance(detail, (dict, list)):
-                            detail = json.dumps(detail, ensure_ascii=False)
-                except (ValueError, TypeError):
-                    pass
+                code, detail = _provider_error_details(error.response, self.api_key)
                 message = f'LLM request failed (status={status}, code={code}): {detail}'[:500]
                 if _invalid_image_response(status, code, detail) or (
                         _is_image_request(messages) and status in {400, 413, 415, 422}):
