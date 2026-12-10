@@ -485,15 +485,23 @@ class Daemon:
             # Synchronous ExtractResponse: info receipts are discarded and
             # ontology jobs stay pending for the server's nightly batch.
             result = {k: v for k, v in result.items() if k not in ("infos", "infoCount")}
-            failed = any(e.get("stage") == "selection" for e in result.get("errors", []))
+            selection_errors = [e for e in result.get("errors", []) if e.get("stage") == "selection"]
+            failed = bool(selection_errors)
             self.cache.save_result(row["cache_key"], result, remote_ids, failed=failed)
             state = "failed" if failed else "done"
-            self.state.execute("UPDATE outbox SET state=?,remote_id=?,result=?,remote_ids=?,next_at=?,error='' WHERE id=?",
-                               (state, payload.get("materialId", ""), encode(result), encode(remote_ids), time.time() + 2, row["id"]))
+            error_message = (selection_errors[0].get("message") or "相关性筛选失败") if failed else ""
+            self.state.execute("UPDATE outbox SET state=?,remote_id=?,result=?,remote_ids=?,next_at=?,error=? WHERE id=?",
+                               (state, payload.get("materialId", ""), encode(result), encode(remote_ids), time.time() + 2, error_message, row["id"]))
             if failed:
-                self.state.event("server_job", "共享服务：相关性筛选失败", run_id=row["run_id"], level="error",
-                                 details={"materialId": payload.get("materialId", ""), "errors": result.get("errors", [])})
-                self.acquisition.cancel(row["run_id"], "共享服务提取失败", terminal="failed")
+                self.state.event("server_job", "共享服务：该条材料相关性筛选失败，其余页面继续处理", run_id=row["run_id"], level="error",
+                                 details={"materialId": payload.get("materialId", ""),
+                                          "channel": payload.get("channel", ""),
+                                          "url": payload.get("meta", {}).get("requestedUrl", ""),
+                                          "errors": result.get("errors", [])})
+                # A failed material must not cancel sibling captures/submissions.
+                # Refresh reports the run's failures once all remaining work ends.
+                self.acquisition.seed(self.state.one("SELECT * FROM runs WHERE id=?", (row["run_id"],)))
+                self.acquisition.refresh(row["run_id"])
                 return
             self.state.event("server_job", "共享服务：筛选完成，本体提取进入夜间批处理", run_id=row["run_id"],
                              details={"materialId": payload.get("materialId", ""),
@@ -524,7 +532,8 @@ class Daemon:
                 self.state.event("server_error", str(error), run_id=row["run_id"], level="error",
                                  details={"code": error.code, "status": error.status})
             if state == "failed":
-                self.acquisition.cancel(row["run_id"], str(error), terminal="failed")
+                self.acquisition.seed(self.state.one("SELECT * FROM runs WHERE id=?", (row["run_id"],)))
+                self.acquisition.refresh(row["run_id"])
         except Exception:
             if not self.acquisition.active(row["run_id"]):
                 return

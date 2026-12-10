@@ -115,13 +115,59 @@ function readDom(maxSegments = 1200) {
         return pairs.length >= 2 && labels.filter(label => distinctiveInfoLabel.test(label)).length >= 2 &&
             labels.some(label => identifierInfoLabel.test(label)) ? pairs : null;
     };
-    // A single unmerged cell containing blocks is a layout wrapper. Descend
-    // through it so article paragraphs and any real child tables stay separate.
-    const layoutTable = (table, rows) => rows.length === 1 && rows[0].cells.length === 1 &&
-        !table.caption && !table.tHead && !table.tFoot && !['table', 'grid', 'treegrid'].includes(table.getAttribute('role')) &&
-        [...rows[0].cells].every(cell => cell.tagName === 'TD' &&
-            ['rowspan', 'colspan'].every(attribute => !cell.hasAttribute(attribute) || /^0*1$/.test(cell.getAttribute(attribute).trim())) &&
-            !!cell.querySelector('table,article,main,section,div,p,h1,h2,h3,h4,h5,h6,ul,ol,pre,blockquote'));
+    const ownCells = rows => rows.flatMap(row => [...row.cells]);
+    const tableSemantics = table => table.caption || table.tHead || table.tFoot ||
+        ['table', 'grid', 'treegrid'].includes(table.getAttribute('role'));
+    const unmerged = cell => ['rowspan', 'colspan'].every(attribute =>
+        !cell.hasAttribute(attribute) || /^0*1$/.test(cell.getAttribute(attribute).trim()));
+    const decoration = text => !text.replace(/[\s|｜·•●▪\-—]/gu, '');
+    const recordAnchors = node => [...node.querySelectorAll('a[href]')].filter(anchor => visible(anchor) &&
+        (anchor.innerText || '').trim() && /^https?:$/.test(anchor.protocol));
+    // Remove only links and full calendar dates, never arbitrary numeric values.
+    // This distinguishes article/date lists from records with linked row labels.
+    const linkedRecord = row => {
+        const anchors = recordAnchors(row);
+        if (!anchors.length)
+            return false;
+        let remainder = row.innerText;
+        for (const anchor of anchors)
+            remainder = remainder.replace(anchor.innerText, '');
+        remainder = remainder.replace(/\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?/gu, '');
+        return decoration(remainder);
+    };
+    const catalogTable = (table, rows) => {
+        const cells = ownCells(rows);
+        if (tableSemantics(table) || table.querySelector('table') || cells.some(cell => cell.tagName !== 'TD' || cell.hasAttribute('scope') || cell.hasAttribute('headers') || !unmerged(cell) &&
+            // Empty separator rows may span more columns than the records.
+            (cell.innerText.trim() || cell.hasAttribute('rowspan') || !/^[1-9]\d*$/.test(cell.getAttribute('colspan') || '') || cell.colSpan > 256)))
+            return false;
+        const records = rows.filter(row => row.innerText.trim());
+        const urls = new Set(records.flatMap(row => recordAnchors(row).map(anchor => anchor.href)));
+        return urls.size >= 3 && records.every(linkedRecord);
+    };
+    // Traverse layout shells in source order; child data/metadata tables still
+    // receive their own validation. A nested table alone is not layout evidence.
+    const layoutTable = (table, rows) => {
+        const cells = ownCells(rows);
+        if (tableSemantics(table) || cells.some(cell => cell.tagName !== 'TD' || cell.hasAttribute('scope') || cell.hasAttribute('headers') || !unmerged(cell)))
+            return false;
+        const blocks = 'table,article,main,section,div,p,h1,h2,h3,h4,h5,h6,ul,ol,pre,blockquote';
+        if (rows.length === 1 && cells.length === 1 && cells[0].querySelector(blocks))
+            return true;
+        const cellLayout = cell => {
+            if (cell.querySelector(blocks)) {
+                const clone = cell.cloneNode(true);
+                clone.querySelectorAll(blocks + ',script,style,noscript,template').forEach(node => node.remove());
+                return decoration(clone.textContent);
+            }
+            return decoration(cell.innerText) || linkedRecord(cell);
+        };
+        if (!cells.every(cellLayout))
+            return false;
+        const structural = cells.some(cell => cell.querySelector('table,article,main,section,ul,ol'));
+        return structural || rows.every(row => row.cells.length === 1) && cells.some(cell => cell.querySelector(blocks)) ||
+            rows.length === 1 && cells.some(cell => cell.querySelector('a[href]'));
+    };
     // Resolve spans into a rectangular grid before assigning column labels.
     // Reuse the originating cell for row spans so each record keeps its group.
     const tableGrid = (table, rows) => {
@@ -164,6 +210,12 @@ function readDom(maxSegments = 1200) {
             continue;
         if (layoutTable(table, rows)) {
             tables.set(table, { layout: true });
+            continue;
+        }
+        if (catalogTable(table, rows)) {
+            // Keep each article with its own date/context and avoid treating
+            // the first linked record as inferred column headings.
+            tables.set(table, { metadataColumns: [], titleRows: new Set(), noteRows: new Set(), headerRows: new Set() });
             continue;
         }
         const infoPairs = keyValueInfoPairs(table);
@@ -348,6 +400,11 @@ function readDom(maxSegments = 1200) {
         segments.push(segment);
     }
     const atomic = new Set(['P', 'LI', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'DT', 'DD', 'BLOCKQUOTE']);
+    // Inline CMS wrappers must not merge a whole table into one segment.
+    const tableContainers = new Set();
+    for (const table of tables.keys())
+        for (let parent = table.parentElement; parent && !tableContainers.has(parent); parent = parent.parentElement)
+            tableContainers.add(parent);
     function walk(el) {
         if (!visible(el) || excluded(el) || ['SVG', 'CANVAS', 'IFRAME', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName))
             return;
@@ -366,7 +423,7 @@ function readDom(maxSegments = 1200) {
         }
         const children = [...el.childNodes];
         const structural = node => node.nodeType === Node.ELEMENT_NODE &&
-            (node.contains(target) || atomic.has(node.tagName) || /^(block|list-item|table|table-row-group|table-header-group|table-footer-group|table-row|flex|grid)$/.test(getComputedStyle(node).display));
+            (node.contains(target) || tableContainers.has(node) || atomic.has(node.tagName) || /^(block|list-item|table|table-row-group|table-header-group|table-footer-group|table-row|flex|grid)$/.test(getComputedStyle(node).display));
         if (!children.some(structural)) {
             emit(el);
             return;

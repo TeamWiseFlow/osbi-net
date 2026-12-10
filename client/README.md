@@ -305,6 +305,11 @@ manual workflow step moves to that profile's manual queue without stopping
 other automatic pages or submissions. Manual queue entries are visible in
 **Notifications**, but their manual timers have not started.
 
+When a WeChat capture is empty, the client rechecks the current URL and
+verification text on the same page. A late redirect to `wappoc_appmsgcaptcha`
+enters the manual queue; ordinary empty pages remain capture failures. After
+verification, processing continues with the original article URL.
+
 After that profile's automatic queue and selection responses that may discover
 more URLs have drained, the client closes its headless instance and reopens the
 same profile visibly. Manual items run one at a time in FIFO order; the profile
@@ -318,8 +323,14 @@ Only login/verification gates and explicit manual workflow steps request human
 action. Tables with consistent merged cells are supported, including categories
 spanning multiple rows, grouped column headings, notes and blank forms. Each
 record retains its category to preserve the association with its values.
-Single-cell layout tables wrapping article blocks are traversed as containers;
-any data tables inside are still validated independently. Document metadata
+Unmerged layout tables with multiple rows, columns or nested containers are
+traversed in source order when their cells contain article blocks, lists or
+decorative content. Linked catalogs with at least three distinct article targets
+and only dates/decorations beside their links also support empty separator rows
+with wider spans. Each record retains its own title, URL and date context; the
+first article is not inferred to be a column heading. Inline CMS wrappers do not
+merge separate table records. Any data tables inside remain independently
+validated, and numeric data columns do not qualify as catalog dates. Document metadata
 tables accept spaced labels and trailing colons, preserving publication and
 document dates separately from body text.
 Tables with overlapping or incomplete cells, or metadata that the extractor
@@ -368,6 +379,19 @@ Each page/channel is still submitted as one material. The server selects links i
 batches of at most 50, with the text-size limit able to make batches smaller, then
 returns one combined selection. Existing local submission-cache entries keep
 their expiry; set `submissionCache.ttlSeconds` to 0 to bypass them for a fresh run.
+
+A material's selection failure or HTTP 400/409/422 rejection marks only that
+submission as failed. Other pages and channels continue, and successful selections
+can still discover more links. The failed material's cache entry is cleared, with
+its error retained in the run log. After the remaining work finishes, the run
+reports failure if any material failed; successful submissions and server-side
+ontology jobs remain available. Previously cancelled runs are not replayed
+automatically.
+
+Link-only batches use catalog guidance even for channels without a date window:
+`blockIds` must be empty, and an empty link selection is valid. Invalid JSON or
+candidate IDs receive one corrective attempt per distinct model before fallback;
+timeouts and transport failures keep their existing retry policy.
 
 In **Sources → Shared server**, **Selection read timeout / seconds** controls
 only the synchronous material-extract response wait (`selectionReadTimeoutSeconds`,

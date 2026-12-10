@@ -159,7 +159,9 @@ class Acquisition:
             failed = states["failed"] or any(page["state"] == "cancelled" and page["error"] for page in pages) or self.state.one("SELECT 1 FROM outbox WHERE run_id=? AND state='failed'", (run_id,))
             state = "failed" if failed else "succeeded"
             if failed:
-                error = next((p["error"] for p in pages if p["state"] in {"failed", "cancelled"} and p["error"]), "共享服务处理失败")
+                submission = self.state.one("SELECT error FROM outbox WHERE run_id=? AND state='failed' AND error!='' ORDER BY rowid LIMIT 1", (run_id,))
+                error = next((p["error"] for p in pages if p["state"] in {"failed", "cancelled"} and p["error"]),
+                             submission["error"] if submission else "共享服务处理失败")
         self.state.execute("UPDATE runs SET state=?,prompt=?,error=?,updated=? WHERE id=? AND state NOT IN ('succeeded','failed','cancelled')",
                            (state, prompt["prompt"] if prompt else "", error, time.time(), run_id))
         if state in TERMINAL:

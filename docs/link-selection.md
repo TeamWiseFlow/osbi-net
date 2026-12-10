@@ -39,6 +39,12 @@ from the previous policy without changing material or ontology identities. Local
 client submission caches retain their existing expiry; setting
 `submissionCache.ttlSeconds` to 0 bypasses local reuse for a fresh run.
 
+Each batch without body blocks uses catalog guidance, including link-only
+batches from a `both` request and channels without a date window. The prompt
+requires empty `blockIds`, permits necessary navigation entry points, and treats
+an empty selection as valid. Original candidates and local URL mappings remain
+intact; this does not turn missing body text into a capture or selection error.
+
 After all relevance batches are combined, the server preserves the model's link
 order and applies the existing per-link publication-date filter. It then:
 
@@ -69,13 +75,15 @@ gate before entering the ontology queue.
 ## Invalid output recovery and errors
 
 Every relevance batch validates block and link IDs against its own candidate
-sets. An out-of-batch ID triggers one additional attempt on that model with a
-correction instruction and the original candidates. The invalid answer is never
+sets. An out-of-batch ID or invalid JSON/selection structure triggers one
+additional attempt on that model with a correction instruction, explicit allowed
+ID sets and the original candidates. Both error types share that single retry.
+The invalid answer is never
 accepted or cached. If the second answer is still invalid, the existing fallback
 chain continues. Distinct model names are deduplicated: identical primary and
 fallback names allow at most two attempts; two distinct models allow at most
-four. This extra attempt applies only to invalid IDs, not transport failures,
-model deadlines, malformed JSON, or task cancellation. Each actual attempt and
+four. Transport failures, model deadlines and task cancellation receive no extra
+validation retry. Each actual attempt and
 its returned token usage remain part of the job's usage totals.
 
 The synchronous response still uses `errors[].stage = "selection"` for a failed
@@ -85,6 +93,14 @@ monitor `error_code` uses the same value. Codes are `invalid_selection_ids`,
 or `selection_failed`. Existing `stage`, `message`, and date-gate behavior remain
 available; successful recovered jobs have no error. Historical jobs are not
 rewritten. Error metadata contains no candidate text or raw model answer.
+
+A client marks only the failed material's outbox row `failed`, retains its stage
+errors, and removes its submission-cache reservation. Other captures and
+submissions continue, including links discovered by successful sibling materials
+and other channels for the same page. HTTP 400/409/422 material rejections follow
+the same isolation rule. Once all remaining work finishes, a run with failed
+materials ends as `failed` with the recorded error; successful results and queued
+ontology jobs are preserved. This does not automatically replay historical runs.
 
 The client has a separate material-extract read timeout, default 300 seconds,
 while its general network timeout remains unchanged. Waiting for a response may

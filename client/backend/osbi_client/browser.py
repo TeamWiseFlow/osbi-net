@@ -26,6 +26,9 @@ _WECHAT_CLICK_VERIFY = (
     "const el = els.find(e => (e.innerText || '').trim() === '去验证' && e.offsetParent !== null); "
     "if (el) {el.click(); return true;} return false;})()"
 )
+_WECHAT_EMPTY_PROBE = (
+    "(() => ({url: location.href, bodyText: document.body?.innerText || ''}))()"
+)
 # Production capture.mjs scroll pass: trigger lazy lists/images, stop when the
 # bottom is reached and the height stops growing, then return to the top.
 _SCROLL_SETTLE = (
@@ -238,11 +241,22 @@ class Browser:
             raise BrowserError("CAPTURE_UNSUPPORTED", "表格或元数据结构暂不支持可靠解析，本页面未提交")
         capture = {"requestedUrl": url, "finalUrl": dom["url"], "canonicalUrl": canonical_url(dom["url"]),
                    "capturedAt": datetime.now(timezone.utc).isoformat(), "status": {"access": "ok", "load": "ready"}, "dom": dom}
-        # All browser commands are done; VL enrichment holds no lease.
+        # Enrichment itself performs no browser commands.
         if enricher is not None and enricher.enabled:
             capture = await enricher.enrich(capture)
         material = index_snapshot(capture, seed_meta)
         if not material["blocks"] and not material["links"]:
+            # WeChat can redirect after the stable DOM read. Recheck the same
+            # leased page before treating a blank captcha as an empty article.
+            if any(urlsplit(value).hostname == "mp.weixin.qq.com" for value in (url, dom["url"])):
+                try:
+                    current = (await self.command(session, "eval", {"expression": _WECHAT_EMPTY_PROBE}, lease))["result"]
+                except BrowserError as error:
+                    if "context was destroyed" in str(error) or "navigation" in str(error).lower():
+                        raise BrowserError("PAGE_CHANGED", "页面正在跳转，请稍后重试") from error
+                    raise
+                if _verification_required(current):
+                    raise BrowserError("VERIFICATION_REQUIRED", "请在浏览器中完成登录或验证")
             raise BrowserError("CAPTURE_EMPTY", "页面未获取到正文或有效链接")
         images = material.get("localMaps", {}).get("images") or {}
         if enricher is not None and enricher.enabled:

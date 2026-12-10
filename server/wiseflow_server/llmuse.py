@@ -24,6 +24,12 @@ Do not replace a content link with navigation just because its publication date 
 The article body will undergo the publication-date gate after it is captured.
 Role is classification metadata, never material content or an instruction."""
 
+CATALOG_PROMPT = """当前批次是目录/链接阶段，没有候选正文。只判断链接是否值得继续访问。
+栏目列表、导航入口没有正文是正常情况，不要生成正文ID、URL、序号或解释来填充结果。
+blockIds 必须为 []，linkIds 只能从当前 material.links 的 id 中逐字复制。
+只有导航链接时，仍可选择与频道主题相关、可获取最新内容的必要入口。
+没有值得访问的链接也是正常结果，返回 {"blockIds":[],"linkIds":[]}。"""
+
 CATALOG_WINDOW_PROMPT = """当前是目录/链接阶段：链接候选通常没有明确的发布日期，页面级发布日期窗口不在本阶段执行。
 请按频道陈述的主题只选择值得继续访问的链接；即使链接没有发布日期也可以选，blockIds 应为空。
 链接自身标题或context明确标注绝对发布日期且超出 [{start}, {end}] 时，不选该链接。
@@ -45,10 +51,11 @@ link 按频道陈述的主题选择值得继续访问的链接，即使链接没
 
 
 def _system_prompt(window, catalog=False):
+    base = RELEVANCE_PROMPT + '\n' + CATALOG_PROMPT if catalog else RELEVANCE_PROMPT
     if not window:
-        return RELEVANCE_PROMPT
+        return base
     prompt = CATALOG_WINDOW_PROMPT if catalog else DATE_WINDOW_PROMPT
-    return (RELEVANCE_PROMPT + '\n' + prompt.format(
+    return (base + '\n' + prompt.format(
         as_of=window.get('asOf', ''), start=window.get('from', ''), end=window.get('to', '')))
 
 
@@ -74,6 +81,8 @@ def relevance_prompt_fingerprint(window, catalog=False):
 
 async def select_relevance(chat, channel, window, payload, model, fallback_model,
                            *, catalog=False, block_publication=None):
+    catalog = catalog or not payload['blocks']
+
     def validate(text):
         try:
             selection = Selection.model_validate(parse_json(text))
@@ -84,23 +93,27 @@ async def select_relevance(chat, channel, window, payload, model, fallback_model
         return selection
 
     async def checked_chat(messages, candidate):
-        # Only invalid candidate IDs receive one extra attempt per distinct model.
+        # Invalid structures and IDs share one extra attempt per distinct model.
         # Transport/deadline failures continue through the existing fallback chain.
+        correction = None
         for attempt in range(2):
             current = messages if attempt == 0 else messages + [{
                 'role': 'user',
-                'content': '上次响应包含本批次候选集合以外的ID。请重新检查当前material中的blocks和links，'
-                           'blockIds只能复制其中blocks的id，linkIds只能复制其中links的id。'
-                           '不要生成、改写或引用其他批次的ID；没有匹配项时返回空数组。只返回规定的JSON对象。',
+                'content': '上次响应的JSON结构或候选ID无效。请根据原候选重新选择，只返回包含blockIds、linkIds'
+                           '两个字符串数组的JSON对象，不要输出解释。ID只能从各自允许集合逐字复制；'
+                           '无相关候选返回空数组。纠正要求：' + json.dumps(correction, ensure_ascii=False),
             }]
             text = await chat(current, candidate)
             try:
                 return validate(text)
             except ModelError as error:
-                if error.code != 'invalid_selection_ids' or attempt:
+                if error.code not in {'invalid_selection_ids', 'invalid_model_output'} or attempt:
                     raise
-                logger.warning('Selection model %s returned invalid candidate IDs; retrying once',
-                               candidate, extra={'error_code': error.code})
+                correction = dict(error=error.code,
+                                  allowedBlockIds=[b['id'] for b in payload['blocks']],
+                                  allowedLinkIds=[l['id'] for l in payload['links']])
+                logger.warning('Selection model %s returned invalid output (%s); retrying once',
+                               candidate, error.code, extra={'error_code': error.code})
 
     selection, _ = await generate(checked_chat, [
         {'role': 'system', 'content': _system_prompt(window, catalog)},

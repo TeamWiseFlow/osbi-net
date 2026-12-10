@@ -162,7 +162,8 @@ class ExtractionService:
         identity = ['relevance/v4', channel.id, channel.statement_fingerprint,
                     channel.rules_fingerprint, window, request.mode, identity_payload,
                     self.settings.selected_model, self.settings.fallback_model,
-                    relevance_prompt_fingerprint(window, request.mode == 'only_link'),
+                    [relevance_prompt_fingerprint(window),
+                     relevance_prompt_fingerprint(window, True)],
                     ['relevance-batches/v2', RELEVANCE_MAX_CHARS, RELEVANCE_MAX_LINKS]]
         block_publication = None
         if window:
