@@ -97,13 +97,15 @@ async function graphPage(version) {
   }
   function paint(data) {
     if (!state.chart) state.chart = echarts.init(chartNode, null, { renderer: "canvas" });
+    const dense = data.nodes.length > 300 || data.edges.length > 600;
     stage.querySelector(".empty")?.remove();
     if (!data.nodes.length) stage.append(empty(t("No graph data in this channel yet"), t("Add a source in settings and collect it. Extracted entities and relationships will appear here.")));
-    state.chart.setOption({ tooltip: { renderMode: "richText", formatter: p => p.name }, animationDuration: 400,
+    state.chart.setOption({ tooltip: { renderMode: "richText", formatter: p => p.name }, animation: !dense, animationDuration: 400,
       series: [{ type: "graph", layout: "force", roam: true, draggable: true, force: { repulsion: 300, edgeLength: 110, gravity: .05 },
-        data: data.nodes.map(n => ({ ...n, symbolSize: 22 + Math.min(n.blocks.length * 3, 18), itemStyle: { color: n.label.includes("人物") ? "#e4af6b" : n.label.includes("政策") ? "#7da7ca" : "#8c80d1" }, label: { show: true, position: "bottom", color: "#737c94", fontSize: 11 } })),
+        data: data.nodes.map(n => ({ ...n, symbolSize: 22 + Math.min(n.blocks.length * 3, 18), itemStyle: { color: n.label.includes("人物") ? "#e4af6b" : n.label.includes("政策") ? "#7da7ca" : "#8c80d1" } })),
+        label: { show: !dense, position: "bottom", color: "#737c94", fontSize: 11 },
         links: data.edges, edgeSymbol: ["none", "arrow"], edgeSymbolSize: 5, lineStyle: { color: "#c8c6de", width: 1.1, curveness: .08 },
-        edgeLabel: { show: true, formatter: p => p.data.label, fontSize: 9, color: "#a0a5b7" }, emphasis: { focus: "adjacency", lineStyle: { width: 2 } } }] });
+        edgeLabel: { show: !dense, formatter: p => p.data.label, fontSize: 9, color: "#a0a5b7" }, emphasis: { focus: "adjacency", label: { show: true }, edgeLabel: { show: true }, lineStyle: { width: 2 } } }] });
     state.chart.off("click"); state.chart.on("click", p => { if (p.dataType === "node") showNode(p.data); });
   }
   async function load() {

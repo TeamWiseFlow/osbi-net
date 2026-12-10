@@ -135,11 +135,16 @@ def router_for(app):
     @router.get('/graph')
     async def graph(limit: int = Query(1000, ge=1, le=5000), libraryId: str | None = None):
         graph = await normalized_data(libraryId)
+        schema = engine_for(libraryId).schema
+        predicate_labels = {value['uri'].rsplit('#', 1)[-1].rsplit('/', 1)[-1]: label
+                            for label, value in schema.predicates.items()}
         graph['nodes'].sort(key=lambda n: (-n['nblocks'], n['id']))
         selected = graph['nodes'][:limit]
         ids = {n['id'] for n in selected}
         return dict(**{k: v for k, v in graph.items() if k not in {'nodes', 'edges'}},
-                    nodes=selected, edges=[e for e in graph['edges'] if e['source'] in ids and e['target'] in ids],
+                    schemaId=schema.fingerprint,
+                    nodes=selected, edges=[dict(e, label=predicate_labels.get(e['pred'], e['pred']))
+                                           for e in graph['edges'] if e['source'] in ids and e['target'] in ids],
                     truncated=len(graph['nodes']) > limit)
 
     @router.post('/query')

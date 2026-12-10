@@ -452,6 +452,12 @@ The source scope `all` includes authorized contributions from other nodes;
 `own` restricts evidence to this node's sources. Shared schema graphs are not
 per-channel ingestion counters. Evidence remains subject to server date gates.
 
+The graph page reads processing status in parallel with graph data. Updated
+servers include schema labels in the graph response, avoiding a separate full
+graph scan for display labels; older servers remain supported. Graphs with
+more than 300 nodes or 600 relationships show labels on hover to reduce drawing
+work, while keeping all returned nodes and relationships available.
+
 ## Configure Reports
 
 In **Query settings**, configure and enable the report model. It starts disabled,

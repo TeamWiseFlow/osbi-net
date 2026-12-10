@@ -5,6 +5,7 @@ schema-store scoped, so the proxy resolves a channel's schemaRef. Evidence is
 channel-scoped (/v1/channels/{channel}/evidence). Viewer-shaped graph data is
 adapted to the local dashboard envelope.
 """
+import asyncio
 from datetime import datetime
 import re
 
@@ -98,7 +99,11 @@ async def fetch(daemon, method, path, payload=None, query_string=""):
     if action == "entities":
         suffix = f"?{query_string}&libraryId={store}" if query_string else f"?libraryId={store}"
         return await server_request(config, "GET", "/v1/ontology/entities" + suffix, transport=transport)
-    graph = await server_request(config, "GET", f"/v1/ontology/graph?libraryId={store}", transport=transport)
-    stats = await _optional(config, f"/v1/ontology/stats?libraryId={store}", transport)
-    batch = await _optional(config, f"/v1/ontology/batches/status?libraryId={store}", transport)
+    graph, batch = await asyncio.gather(
+        server_request(config, "GET", f"/v1/ontology/graph?libraryId={store}", transport=transport),
+        _optional(config, f"/v1/ontology/batches/status?libraryId={store}", transport),
+    )
+    # Older servers need a separate stats read to supply schema labels.
+    stats = {} if graph.get("schemaId") else await _optional(
+        config, f"/v1/ontology/stats?libraryId={store}", transport)
     return graph_envelope(graph, stats, batch)
