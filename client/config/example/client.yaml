@@ -8,7 +8,8 @@ serverCA: ""
 maxUrls: 20
 # Derived automatically: max(6, distinct profile IDs in sources).
 browserConcurrency: 6
-timeoutSeconds: 60
+timeoutSeconds: 300
+selectionReadTimeoutSeconds: 300
 headless: true
 
 domainConcurrency:
@@ -27,7 +28,7 @@ jev:
   model: jev-latest
   postQuery: true
   discardConfidence: 0.8
-  timeoutSeconds: 20
+  timeoutSeconds: 300
 
 # Supply the endpoint and primary model before enabling image recognition.
 vision:
@@ -38,7 +39,7 @@ vision:
   fallbackModel: ""
   extraModel: ""
   concurrency: 3
-  timeoutSeconds: 240
+  timeoutSeconds: 300
 
 # The installer does not provide a model service.
 reportLlm:
@@ -46,7 +47,7 @@ reportLlm:
   baseUrl: ""
   apiKey: ""
   model: ""
-  timeoutSeconds: 240
+  timeoutSeconds: 300
 
 # An empty source-channel list means acquisition-only.
 sources: []

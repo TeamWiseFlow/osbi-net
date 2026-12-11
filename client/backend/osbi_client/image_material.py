@@ -9,13 +9,14 @@ import asyncio
 import logging
 import re
 from urllib.parse import urljoin, urlsplit
+from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS, MODEL_TIMEOUT_ENV, resolve_timeout_seconds
 
 from .snapshot_index import prepare_capture, image_eligible
 from .vision import VisionClient, InvalidImageError, DECORATIVE_MARKER, EMPTY_MARKERS
 
 logger = logging.getLogger(__name__)
 
-VISION_PAGE_BUDGET_SECONDS = 300
+VISION_PAGE_BUDGET_SECONDS = DEFAULT_TIMEOUT_SECONDS
 _INVALID_IMAGE = object()
 _TRACKERS = ("1x1.", "pixel.", "spacer.", "blank.", "tracking", "beacon", "dot.gif", "clear.gif")
 _GENERIC_ALT = {"图片", "图", "image", "img", "photo"}
@@ -44,6 +45,9 @@ class ImageEnricher:
         dom = result.get("dom") or {}
         if result.get("status", {}).get("access") != "ok":
             return result
+        page_timeout = resolve_timeout_seconds(
+            VISION_PAGE_BUDGET_SECONDS, 'OSBI_VISION_PAGE_TIMEOUT_SECONDS',
+            'OSBI_VISION_TIMEOUT_SECONDS', MODEL_TIMEOUT_ENV)
         base = result.get("finalUrl") or result.get("requestedUrl", "")
         self._tasks = {}
         tasks = []
@@ -52,7 +56,7 @@ class ImageEnricher:
                 tasks.extend(self._one(image, segment, base) for image in segment.get("images", []))
         if tasks:
             try:
-                await asyncio.wait_for(asyncio.gather(*tasks), VISION_PAGE_BUDGET_SECONDS)
+                await asyncio.wait_for(asyncio.gather(*tasks), page_timeout)
             except (TimeoutError, asyncio.TimeoutError):
                 # Degrade, never lose the article: mark unfinished images failed.
                 for segment in dom.get("segments", []):

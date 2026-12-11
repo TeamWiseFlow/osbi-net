@@ -3,6 +3,7 @@ import json
 import math
 import httpx
 from osbi_contracts.storage import digest
+from osbi_contracts.timeouts import MODEL_TIMEOUT_ENV, resolve_timeout_seconds
 
 
 async def keep_items(daemon, items, intent, *, settings=None):
@@ -26,7 +27,8 @@ async def keep_items(daemon, items, intent, *, settings=None):
     if group:
         groups.append(group)
     headers = {"Authorization": "Bearer " + config.apiKey} if config.apiKey else {}
-    async with httpx.AsyncClient(timeout=config.timeoutSeconds, follow_redirects=False, trust_env=False,
+    timeout = resolve_timeout_seconds(config.timeoutSeconds, 'OSBI_JEV_TIMEOUT_SECONDS', MODEL_TIMEOUT_ENV)
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False,
                                  transport=daemon.decision_transport) as client:
         for group in groups:
             questions = {f"item_{i}": {"type": "choice",

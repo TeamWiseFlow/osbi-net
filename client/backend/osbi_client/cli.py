@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import httpx
+from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS, MODEL_TIMEOUT_ENV, resolve_timeout_seconds
 
 
 def local_credentials(data_dir):
@@ -27,7 +28,8 @@ async def call_local(data_dir, base_url, method, path, body=None):
     if p.hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise ValueError("Local backend URL must use loopback")
     key = local_credentials(data_dir)
-    async with httpx.AsyncClient(timeout=80, trust_env=False) as client:
+    timeout = resolve_timeout_seconds(DEFAULT_TIMEOUT_SECONDS, 'OSBI_LOCAL_API_TIMEOUT_SECONDS', MODEL_TIMEOUT_ENV)
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
         response = await client.request(method, base_url.rstrip("/") + path, json=body,
                                         headers={"Authorization": "Bearer " + key, "X-OSBI-Local": "1"})
     if not response.is_success:

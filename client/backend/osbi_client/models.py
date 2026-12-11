@@ -4,6 +4,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 from pydantic import Field, field_validator, model_validator
 from osbi_contracts.models import StrictModel
+from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS
 from .domain_policy import MAX_CONCURRENCY, normalize_domain_limits, page_capacity
 from .report_settings import ReportProfile, default_report_profiles
 from .cache_settings import CaptureCacheSettings, SubmissionCacheSettings
@@ -84,7 +85,7 @@ class JevConfig(StrictModel):
     model: str = Field(default="jev-latest", min_length=1, max_length=200)
     postQuery: bool = True
     discardConfidence: float = Field(default=.8, ge=0, le=1)
-    timeoutSeconds: int = Field(default=20, ge=1, le=120)
+    timeoutSeconds: int = Field(default=DEFAULT_TIMEOUT_SECONDS, ge=1, le=600)
 
     @model_validator(mode="after")
     def validate_endpoint(self):
@@ -109,7 +110,7 @@ class VisionConfig(StrictModel):
     fallbackModel: str = Field(default="", max_length=200)
     extraModel: str = Field(default="", max_length=200)
     concurrency: int = Field(default=3, ge=1, le=6)
-    timeoutSeconds: int = Field(default=240, ge=10, le=600)
+    timeoutSeconds: int = Field(default=DEFAULT_TIMEOUT_SECONDS, ge=10, le=600)
 
     @model_validator(mode="after")
     def validate_endpoint(self):
@@ -136,7 +137,7 @@ class ReportLlmConfig(StrictModel):
     baseUrl: str = ""
     apiKey: str = Field(default="", max_length=500)
     model: str = Field(default="", max_length=200)
-    timeoutSeconds: int = Field(default=240, ge=10, le=600)
+    timeoutSeconds: int = Field(default=DEFAULT_TIMEOUT_SECONDS, ge=10, le=600)
 
     @model_validator(mode="after")
     def validate_endpoint(self):
@@ -204,8 +205,8 @@ class ClientConfig(StrictModel):
     submissionConcurrency: int = Field(default=4, ge=1, le=32)
     maxPendingSubmissions: int = Field(default=100, ge=1, le=2000)
     domainConcurrency: DomainConcurrency = Field(default_factory=DomainConcurrency)
-    timeoutSeconds: int = Field(default=60, ge=10, le=300)
-    selectionReadTimeoutSeconds: int = Field(default=300, ge=10, le=600)
+    timeoutSeconds: int = Field(default=DEFAULT_TIMEOUT_SECONDS, ge=10, le=300)
+    selectionReadTimeoutSeconds: int = Field(default=DEFAULT_TIMEOUT_SECONDS, ge=10, le=600)
     headless: bool = True
 
     @field_validator("headless")

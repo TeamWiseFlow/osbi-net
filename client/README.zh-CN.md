@@ -313,8 +313,8 @@ Hunter 发现文章 URL，正文由浏览器抓取，公众号信源不使用可
 仍失败再进入备用模型；超时和传输错误沿用原重试策略。
 
 “信源配置 → 共享服务”中的“筛选结果读取等待 / 秒”仅控制同步材料筛选响应的等待
-（`selectionReadTimeoutSeconds`，10–600，默认 300）。旧配置自动采用新默认值，
-通用 `timeoutSeconds` 设置保持不变；共享服务建立连接最多等待 10 秒。
+（`selectionReadTimeoutSeconds`，10–600，默认 300）。未设置的超时字段默认使用 300 秒，
+已明确保存的值保留；通用 `timeoutSeconds` 的默认值也改为 300。共享服务建立连接最多等待 10 秒。
 读取超时、连接／TLS 错误、Key 鉴权／权限失败分别显示不同提示并记录对应事件错误码。
 读取超时后原请求仍可能在服务端继续处理，后续重试可能复用已完成的筛选缓存。
 延长客户端等待不能消除真实上游模型超时、排队等待，也不会延长信源的 3 小时执行期限。
@@ -413,6 +413,39 @@ Weeklyreport 先按各板块的 Prompt 撰写正文，板块 Prompt 留空则使
 没有实质性主题时明确报告为空，不再填入未入选文章，也不调用汇总写作模型。
 导读单独保存为 TXT 并用于消息推送，不进入 Markdown 和 Word 正文。
 “Weekly 导语模板”仅通过 `{date}`、`{digest}` 包装已生成的导读，不负责生成内容。
+
+### 模型和请求等待时间
+
+报告编辑（含加油站）、周报写作／综合分析、Jev、视觉模型、共享服务响应读取及
+CLI/MCP 请求本地 API 的默认等待均为 300 秒。报告各阶段使用 `reportLlm.timeoutSeconds`，
+不再用固定的 90／180／240 秒覆盖它。已有明确保存的值仍然生效。
+
+需要统一覆盖时，在后台进程的环境中设置变量并重启：
+
+```bash
+export OSBI_MODEL_TIMEOUT_SECONDS=300
+```
+
+该通用环境变量优先于已保存的配置；以下专用变量优先于通用变量：
+
+| 环境变量 | 控制范围 |
+| --- | --- |
+| `OSBI_REPORT_LLM_TIMEOUT_SECONDS` | 报告模型的全部阶段。 |
+| `OSBI_JEV_TIMEOUT_SECONDS` | Jev 判定请求。 |
+| `OSBI_VISION_TIMEOUT_SECONDS` | 每个视觉模型的调用及重试，也作为整页预算的环境变量备选值。 |
+| `OSBI_VISION_PAGE_TIMEOUT_SECONDS` | 单页图片识别的总等待预算，默认 300。 |
+| `OSBI_SERVER_READ_TIMEOUT_SECONDS` | 共享服务响应读取，包括材料筛选。 |
+| `OSBI_SELECTION_READ_TIMEOUT_SECONDS` | 仅材料筛选读取，优先于通用共享服务读取变量。 |
+| `OSBI_LOCAL_API_TIMEOUT_SECONDS` | CLI/MCP 等待本地后台；Agent／CLI 进程也需要设置该变量。 |
+
+值必须是正的有限秒数，支持小数。空白变量视为未设置；非空无效值会报错。
+环境变量可超过界面中的超时上限，不会改写原有持久化配置。
+使用 systemd 时，将 `Environment=OSBI_MODEL_TIMEOUT_SECONDS=300` 写入服务 override 并重启；
+在无关终端执行 export 不会影响已经运行的服务。Server 也支持该通用变量，
+已有的 `WISEFLOW_LLM_TIMEOUT` 专用覆盖优先级更高。
+
+HTTPX 超时限制单次网络等待，不是整份报告的总时长。视觉模型和 Server 模型还具有
+单模型调用的总期限；排队、多批次和备用模型会增加整体运行时间。
 
 ### 周报主题选材
 

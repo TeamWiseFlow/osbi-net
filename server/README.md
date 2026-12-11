@@ -2,6 +2,9 @@
 > `server/wiseflow_server/`, using `material-extract/v4` and channel/schema/seeds/node
 > key configuration from `OSBI_CONFIG_FILE` (or `OSBI_CONFIG_DIR/runtime.yaml`).
 > See [required v4 link roles and selection](../docs/link-selection.md).
+> Model waits default to 300 seconds. `WISEFLOW_LLM_TIMEOUT` overrides
+> `OSBI_MODEL_TIMEOUT_SECONDS`, which overrides `server.models.timeoutSeconds`.
+> See [current timeout configuration](../docs/supabase-v4-deployment.md).
 > The remaining sections still describe the retired runtime; use the implementation
 > and `server/config/example/runtime.yaml` for current configuration.
 

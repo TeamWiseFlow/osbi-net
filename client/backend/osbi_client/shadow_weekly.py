@@ -249,8 +249,7 @@ async def _section(llm: ReportLlm | None, board: str, items: list,
                  f'只写材料证实的实质做法；无法支持本方向时仅输出“{EMPTY_SECTION}”，不编造启示。'),
         ]
         try:
-            reply = await llm.chat(messages, temperature=0.2, max_tokens=1800,
-                                   timeout=240)
+            reply = await llm.chat(messages, temperature=0.2, max_tokens=1800)
             source = 'llm'
         except LlmError as error:
             logger.warning('weekly section degraded: board=%s error=%s',
@@ -310,8 +309,7 @@ async def _combined(llm: ReportLlm | None, sections: dict, date_range: str,
             dict(role='user', content=f'Report date: {date_range}\n{relation_block}\n{body}'),
         ]
         try:
-            reply = await llm.chat(messages, temperature=0.2, max_tokens=1600,
-                                   timeout=240)
+            reply = await llm.chat(messages, temperature=0.2, max_tokens=1600)
             source = 'llm'
         except LlmError as error:
             logger.warning('weekly combined degraded: error=%s', error)

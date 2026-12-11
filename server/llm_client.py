@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from urllib.parse import urlsplit
 
 import httpx
+from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS, MODEL_TIMEOUT_ENV, resolve_timeout_seconds
 
 _usage_observer = ContextVar('llm_usage_observer', default=None)
 PROVIDER_ERROR_MESSAGE_LIMIT = 2000
@@ -144,12 +145,12 @@ def parse_json(text):
 
 
 class LLMClient:
-    def __init__(self, base_url, api_key, *, concurrency=3, timeout=240, client=None, semaphore=None):
+    def __init__(self, base_url, api_key, *, concurrency=3, timeout=DEFAULT_TIMEOUT_SECONDS, client=None, semaphore=None):
         self.base_url = base_url.rstrip('/')
         self.api_key = api_key
-        self.timeout = timeout
+        self.timeout = resolve_timeout_seconds(timeout, 'WISEFLOW_LLM_TIMEOUT', MODEL_TIMEOUT_ENV)
         self.limit = semaphore if semaphore is not None else asyncio.Semaphore(concurrency)
-        self.client = client or httpx.AsyncClient(timeout=timeout)
+        self.client = client or httpx.AsyncClient(timeout=self.timeout)
         self.owns_client = client is None
 
     async def chat(self, messages, model):

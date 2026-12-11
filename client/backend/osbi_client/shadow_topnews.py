@@ -126,8 +126,7 @@ async def _select_fact(llm: ReportLlm | None, *, candidates: list,
         dict(role='user', content='\n'.join(lines)),
     ]
     try:
-        reply = await llm.chat(messages, temperature=0.1, max_tokens=32,
-                               timeout=90)
+        reply = await llm.chat(messages, temperature=0.1, max_tokens=32)
     except LlmError:  # deterministic order is a safe fallback
         return candidates[0]
     index = _parse_fact_index(reply, len(candidates))
@@ -192,8 +191,7 @@ async def _select_board(llm: ReportLlm | None, *, board: str, rows: list,
                  + f'<markdown>\n{markdown}\n</markdown>'),
         ]
         try:
-            reply = await llm.chat(messages, temperature=0.1, max_tokens=1024,
-                                   timeout=180)
+            reply = await llm.chat(messages, temperature=0.1, max_tokens=1024)
             source = 'llm'
         except LlmError as error:
             logger.warning('topnews editor degraded: board=%s error=%s',

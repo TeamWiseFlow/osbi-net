@@ -10,6 +10,7 @@ from datetime import time
 import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS, MODEL_TIMEOUT_ENV, resolve_timeout_seconds
 
 from .runtime_config import ConfigError, ServerConfig, load_runtime_config
 
@@ -24,7 +25,7 @@ class Settings:
     ontology_model: str
     fallback_model: str
     concurrency: int = 3
-    timeout: float = 240
+    timeout: float = DEFAULT_TIMEOUT_SECONDS
     ontology_chunk_chars: int = 3000
     ontology_chunk_overlap: int = 200
     ontology_batch_enabled: bool = True
@@ -78,7 +79,7 @@ class Settings:
             graph_path=None,
             libraries_path=None,
             concurrency=int(os.environ.get('LLM_CONCURRENT_NUMBER', str(models.concurrency))),
-            timeout=float(os.environ.get('WISEFLOW_LLM_TIMEOUT', str(models.timeout_seconds))),
+            timeout=resolve_timeout_seconds(models.timeout_seconds, 'WISEFLOW_LLM_TIMEOUT', MODEL_TIMEOUT_ENV),
             ontology_chunk_chars=int(os.environ.get('ONTOLOGY_CHUNK_CHARS',
                                                      str(models.ontology_chunk_chars))),
             ontology_chunk_overlap=int(os.environ.get('ONTOLOGY_CHUNK_OVERLAP',

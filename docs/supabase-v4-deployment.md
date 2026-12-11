@@ -50,6 +50,15 @@ the control plane separately with an authenticated channel request. Terminate
 TLS at Nginx and bind the app to loopback. Allow enough proxy read time for a
 synchronous extraction request (the old 90-second timeout is insufficient).
 
+Server model waits default to 300 seconds in `server.models.timeoutSeconds`.
+`WISEFLOW_LLM_TIMEOUT` overrides that value; `OSBI_MODEL_TIMEOUT_SECONDS` is a
+common client/server override used when the specific variable is unset. Values
+must be positive finite seconds. These overrides do not modify runtime.yaml or
+stored client preferences. A single model deadline starts after acquiring the
+model semaphore; queueing, multiple relevance batches and fallback calls can
+make the full extraction request take longer. Configure the client response wait
+and reverse proxy for that full request, not just one model attempt.
+
 Stop the service before copying state for a consistent backup. Keep production
 secrets and source-content backups out of repositories.
 

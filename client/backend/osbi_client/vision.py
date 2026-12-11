@@ -11,6 +11,7 @@ import logging
 import re
 
 import httpx
+from osbi_contracts.timeouts import MODEL_TIMEOUT_ENV, resolve_timeout_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,7 @@ def _is_invalid_image(status, text, code):
 class VisionClient:
     def __init__(self, config, *, transport=None, limit=None):
         self.config = config
+        self.timeout = resolve_timeout_seconds(config.timeoutSeconds, 'OSBI_VISION_TIMEOUT_SECONDS', MODEL_TIMEOUT_ENV)
         self.transport = transport
         self.limit = limit or asyncio.Semaphore(config.concurrency)
 
@@ -85,7 +87,7 @@ class VisionClient:
 
     async def _attempt(self, model, url):
         async with self.limit:
-            async with asyncio.timeout(self.config.timeoutSeconds):
+            async with asyncio.timeout(self.timeout):
                 last_error = None
                 for attempt in range(MAX_ATTEMPTS):
                     try:
@@ -110,7 +112,7 @@ class VisionClient:
             "temperature": 0.1, "max_tokens": 8192, "stream": False,
         }
         headers = {"Authorization": f"Bearer {self.config.apiKey}", "Content-Type": "application/json"}
-        async with httpx.AsyncClient(timeout=self.config.timeoutSeconds, follow_redirects=False,
+        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False,
                                      trust_env=False, transport=self.transport) as client:
             try:
                 response = await client.post(f"{self.config.baseUrl}/chat/completions", json=body, headers=headers)

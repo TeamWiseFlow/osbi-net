@@ -22,7 +22,7 @@ server:
     ontology: Qwen/Qwen3.5-27B
     fallback: deepseek-ai/DeepSeek-V3.2
     concurrency: 3
-    timeoutSeconds: 240
+    timeoutSeconds: 300
     ontologyChunkChars: 3000
     ontologyChunkOverlap: 200
   batch:

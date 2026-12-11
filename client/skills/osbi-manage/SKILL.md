@@ -84,7 +84,7 @@ Defaults below are model defaults; keep saved values unless changing them.
 | `browserConcurrency` | Derived, read-only page capacity: max(6, distinct sources[].profile IDs), including idle configured profiles. Several sources sharing an ID count once. Legacy saved values are normalized and do not override this formula. Domain limits can reduce actual concurrency. |
 | `domainConcurrency.defaultConcurrency` | Concurrent pages per normalized base domain across all profiles, 1–100, default 1. |
 | `domainConcurrency.domains` | Domain-to-limit overrides, e.g. `{"gov.cn":3,"mp.weixin.qq.com":2}`. Keys normalize to base domains; the WeChat article domain is separate from `qq.com`. Preserve other overrides. |
-| `timeoutSeconds` | Shared-server/RSS HTTP request timeout, 10–300 seconds, default 60. Browser and model operations have their own timeout rules. |
+| `timeoutSeconds` | Shared-server/RSS HTTP request timeout, 10–300 seconds, default 300. Browser and model operations have their own timeout rules. |
 | `headless` | Legacy input, normalized to true. New profile rounds start headless; verification automatically uses the same profile visibly in serial mode. |
 | `submissionConcurrency` | Concurrent client submissions, 1–32, default 4; independent of browser page capacity. |
 | `maxPendingSubmissions` | Pause new page admission at this pending submission count, 1–2000, default 100. |
@@ -206,15 +206,29 @@ its own `apiKey`. Explain what content goes to an endpoint when configuring it.
 | `jev.baseUrl` / `apiKey` / `model` | Decision endpoint, write-only provider key, model ID. Defaults: `https://api.typesafe.ai/v1`, empty key, `jev-latest`. |
 | `jev.postQuery` | Enables decisions after retrieval when the service is enabled, default true. |
 | `jev.discardConfidence` | Minimum confidence for a discard decision, 0–1, default 0.8; low confidence or unavailable decisions keep material. |
-| `jev.timeoutSeconds` | Decision request timeout, 1–120 seconds, default 20. |
+| `jev.timeoutSeconds` | Decision request timeout, 1–600 seconds, default 300. |
 | `vision.enabled` | Body-image text recognition, default false. Sends image URLs to the configured vision model service. |
 | `vision.baseUrl` / `apiKey` | OpenAI-compatible vision endpoint and write-only key; both start empty. Supply an endpoint before enabling recognition. |
 | `vision.model` | Primary model, initially empty; required when enabled. |
 | `vision.fallbackModel` / `extraModel` | Second/third models after failures; both initially empty. Empty disables that fallback. Invalid images stop the chain. |
-| `vision.concurrency` / `timeoutSeconds` | Concurrent recognitions 1–6 (default 3); per-model timeout including retries, 10–600 seconds (default 240). |
+| `vision.concurrency` / `timeoutSeconds` | Concurrent recognitions 1–6 (default 3); per-model timeout including retries, 10–600 seconds (default 300). |
 | `reportLlm.enabled` | Report editor/writer model, default false. Independent of the agent host's model. Disabled/unavailable models use deterministic fallbacks. |
 | `reportLlm.baseUrl` / `apiKey` / `model` | OpenAI-compatible report endpoint, write-only key, model ID. All initially empty; endpoint and model are required when enabled. Deploy the model service separately. |
-| `reportLlm.timeoutSeconds` | Report request timeout, 10–600 seconds, default 240; configured on Tasks. Evidence and report prompts go to this endpoint. |
+| `reportLlm.timeoutSeconds` | Report request timeout, 10–600 seconds, default 300; configured on Tasks. Evidence and report prompts go to this endpoint. |
+
+Model/request defaults are 300 seconds. `OSBI_MODEL_TIMEOUT_SECONDS` in the process
+environment overrides saved waits for report models, Jev, vision, shared-server
+reads and CLI/MCP local API calls. Component overrides take precedence:
+`OSBI_REPORT_LLM_TIMEOUT_SECONDS`, `OSBI_JEV_TIMEOUT_SECONDS`,
+`OSBI_VISION_TIMEOUT_SECONDS`, `OSBI_VISION_PAGE_TIMEOUT_SECONDS`,
+`OSBI_SERVER_READ_TIMEOUT_SECONDS`, `OSBI_SELECTION_READ_TIMEOUT_SECONDS`, and
+`OSBI_LOCAL_API_TIMEOUT_SECONDS`. The selection-read override wins over the
+server-read override; the page override wins over the vision override. Values
+must be positive finite seconds; blank values are ignored and invalid nonblank
+values rejected. Overrides do not rewrite saved settings. The Server uses
+`WISEFLOW_LLM_TIMEOUT` ahead of the common variable. Set CLI/MCP variables in that
+process too; a shell export does not update an already-running systemd service.
+Report stages no longer supply their own shorter timeout overrides.
 
 ## Report profiles and independent task boards
 

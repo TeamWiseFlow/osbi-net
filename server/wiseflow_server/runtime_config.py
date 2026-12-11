@@ -20,6 +20,7 @@ import re
 from typing import Any, Mapping
 
 import yaml
+from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS
 
 PROTOCOL_VERSION = 'material-extract/v4'
 ID_PATTERN = re.compile(r'^[a-z][a-z0-9_-]{0,63}$')
@@ -92,7 +93,7 @@ class ModelConfig:
     ontology: str
     fallback: str
     concurrency: int = 3
-    timeout_seconds: float = 240
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     ontology_chunk_chars: int = 3000
     ontology_chunk_overlap: int = 200
 
@@ -275,7 +276,7 @@ def _models(value) -> ModelConfig:
         ontology=_text(data.get('ontology'), 'server.models.ontology'),
         fallback=_text(data.get('fallback'), 'server.models.fallback'),
         concurrency=_positive_int(data.get('concurrency', 3), 'server.models.concurrency'),
-        timeout_seconds=float(data.get('timeoutSeconds', 240)),
+        timeout_seconds=float(data.get('timeoutSeconds', DEFAULT_TIMEOUT_SECONDS)),
         ontology_chunk_chars=_positive_int(data.get('ontologyChunkChars', 3000),
                                            'server.models.ontologyChunkChars'),
         ontology_chunk_overlap=int(data.get('ontologyChunkOverlap', 200)),

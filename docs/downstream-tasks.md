@@ -75,6 +75,13 @@ The client report model is configured in Tasks (`reportLlm`); it starts
 disabled with an empty endpoint and model name. Deploy a model service separately
 or use a remote HTTPS endpoint/key. Model failures fall back to deterministic
 selection/formatting; no substantive focus produces an explicit empty report.
+Model waits default to 300 seconds. Report editing, facts, weekly board writing
+and combined analysis all honor `reportLlm.timeoutSeconds` without stage-specific
+caps. `OSBI_MODEL_TIMEOUT_SECONDS` can override saved values; report-specific
+`OSBI_REPORT_LLM_TIMEOUT_SECONDS` wins over it. Jev, vision, page budgets,
+shared-server reads and CLI/MCP have corresponding environment overrides; see
+[timeout configuration](../client/README.md#model-and-request-timeouts). Existing
+explicit saved timeouts are preserved until changed or overridden.
 Task/board `prompt` values override the corresponding built-in prompts. Local
 `nodeRules.topnewsShout`, `topnewsSuffix` and `weeklyIntro` configure output copy;
 Weekly introduction wraps the finished digest using `{date}` and `{digest}`.

@@ -162,6 +162,8 @@
   "Concurrency": "并发数",
   "1–6, shared across tasks.": "1–6，跨任务共享上限。",
   "Timeout / seconds": "超时 / 秒",
+  "Default 300 seconds per model. Environment variables can override model and page timeouts. Timeout fallback preserves the page.": "每模型默认等待 300 秒；可用环境变量覆盖模型等待和整页预算。超时回退时仍保留页面。",
+  "Default 300 seconds per call. Environment overrides take precedence over saved settings. Model failures use deterministic fallback.": "每次调用默认等待 300 秒；环境变量优先于已保存的设置。模型失败时使用确定性兜底。",
   "Per-image timeout; each page also has a 300-second budget. Timeout fallback preserves the page.": "单图识别超时；整页另有 300 秒预算，超时降级不丢页。",
   "Sources": "信源配置",
   "Configure the shared server, collection sources, browser preferences and vision models.": "配置共享服务、采集信源、采集偏好与视觉模型。",
