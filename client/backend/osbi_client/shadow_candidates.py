@@ -268,10 +268,11 @@ def _score(item: dict, publisher_penalties: dict | None = None, *,
 
 
 def topnews_candidates(services, *, from_date: str, to_date: str,
-                       boards=None, per_board: int = 3,
+                       boards=None, per_board: int | dict[str, int] = 3,
                        exclude_quality=None, dedupe_threshold: int = 90,
                        publisher_penalties: dict | None = None,
                        board_views: dict | None = None) -> dict:
+    """Build editorial pools with limits independent of the boards' output caps."""
     boards = boards or SECTIONS
     views = board_views or {}
     exclude_quality = DEFAULT_EXCLUDE_QUALITY if exclude_quality is None else exclude_quality
@@ -299,6 +300,8 @@ def topnews_candidates(services, *, from_date: str, to_date: str,
         items = [item for item in items
                  if keep_non_local or not _is_non_target_leader_item(item)]
         excluded = set(exclude_quality)
+        if view and not view.excludeZeroRelation:
+            excluded.discard('zero_relation')
         # Target leader activities bypass the quality gate.
         items = [item for item in items
                  if not _quality_excluded(item, excluded)
@@ -318,7 +321,8 @@ def topnews_candidates(services, *, from_date: str, to_date: str,
                        reverse=True)
         for item in items:
             item.setdefault('section', board)
-        result[board] = items[:view.topN if view else per_board]
+        pool_limit = per_board[board] if isinstance(per_board, dict) else per_board
+        result[board] = items[:pool_limit]
     snapshots = {lib: svc.snapshot.stats for lib, svc in (
         services.items() if isinstance(services, dict) else [('policy', services)])}
     return dict(fromDate=from_date, toDate=to_date, boards=result,

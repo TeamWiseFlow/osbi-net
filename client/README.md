@@ -443,8 +443,8 @@ Example source fragment (merge it into the source's other fields):
 | --- | --- |
 | Intelligence graph (`/graph`) | Select channels, search entities, inspect paths and original evidence. Channels sharing a schema can show the same graph. |
 | Sources (`/settings`) | Server/key, sources, collection preferences and optional vision models. |
-| Query settings (`/query`) | Default source scope, optional Jev post-filtering and local report/query model. |
-| Tasks (`/tasks`) | Profiles, shared sections, task boards, prompts, schedules, output copy and DOCX filename. |
+| Query settings (`/query`) | Default source scope and optional Jev post-filtering for reports and API queries. |
+| Tasks (`/tasks`) | Report model, profiles, independent task boards, prompts, schedules, output copy and DOCX filename. |
 | Outputs (`/reports`) | Generate reports for a chosen window, view recent run logs/files and maintain delivery targets. |
 | Notifications (`/notifications`) | Collection events, connection state and pending manual actions. |
 
@@ -460,7 +460,7 @@ work, while keeping all returned nodes and relationships available.
 
 ## Configure Reports
 
-In **Query settings**, configure and enable the report model. It starts disabled,
+In **Tasks → Report model**, configure and enable the report model. It starts disabled,
 with an empty service URL and model name. Provide your own running local service or
 configure a remote HTTPS model with its own key. Image recognition in **Sources**
 also starts disabled with empty endpoint, primary, fallback and supplementary models.
@@ -470,19 +470,45 @@ Model failures fall back to deterministic selection/formatting and appear in out
 
 In **Tasks**, each report profile has:
 
-- Shared **Sections**: titles, one or more channels, query filters, locality and local rules.
+- Independent boards in **TopNews** and **Weekly Report**, each with its own title, channels, retrieval and locality rules.
 - **TopNews** boards: candidate-pool selection, item limits and optional editor prompt overrides.
 - **Weeklyreport** boards: action/policy/evidence selection, relationship thresholds and prompts.
 - Separate schedules, selected delivery target IDs, enabled and dry-run switches.
 - Output copy: TopNews introduction/closing text and Weekly introduction template.
 
-A task board references a shared section and overrides task-specific choices;
-it does not rewrite the section. Configure interests using sections and prompts,
-not a server routing instruction. A fresh profile has no sections or task boards,
-and both schedules are disabled until configured. New sections start with empty
-titles, channels, queries and locality preferences. Node identity and locality are
-also empty. Existing saved model and section settings are preserved on upgrade.
-Switching UI language keeps configured values intact.
+TopNews treats each board's item count as an output ceiling. The editor receives
+up to twice that count after filtering and deduplication; it may choose
+fewer items or return an empty `<links></links>` selection. Model failures or
+invalid replies still use deterministic fallback selection. In each TopNews
+board, **Exclude articles without graph relations** controls
+`excludeZeroRelation` (default `true`); turn it off to admit articles marked
+`zero_relation` while retaining the other quality filters and the existing
+target-leader exception. The minimum relationship-edge setting belongs to
+weekly action selection and is not displayed for TopNews.
+
+Choose **TopNews** or **Weekly Report** on the Tasks page. Add boards directly;
+there is no shared-section setup step. Each board groups **Material selection**,
+**Output requirements** and collapsed **Advanced settings**. The latter holds
+literal query/entity/content filters, source scope, Jev overrides and custom
+prompts. **Selection intent** reaches the TopNews editor and the weekly writer.
+Schedules, delivery and task-level prompts are configured separately below the boards.
+Default source scope and Jev remain in **Query settings**, where they also apply
+to API queries. Report-model settings remain under the global `reportLlm` key.
+
+**Copy a board…** copies a board from the other task once; subsequent edits are
+independent. Existing shared sections are automatically expanded into complete
+boards, preserving board IDs, filters, scope inheritance, prompts, topic rules,
+schedules and targets. Unused legacy sections remain available as **Saved settings**
+in the copy menu; they are retained in `sections` for compatibility, without live
+links to report boards. API configurations now put `id`, `title`, `channels`,
+`query` and `localRules` directly in each task's `boards[]`; old `section` references
+are still accepted when their legacy section is provided.
+
+A fresh profile has no boards and both schedules are disabled until configured.
+New boards start with empty titles, channels, keywords and locality preferences;
+new weekly boards use original-article selection (`evidence`). Node identity and
+locality are also empty. Existing model settings, including keys, survive the UI
+move. Switching UI language keeps unsaved board and model input intact.
 
 Weeklyreport first writes each board using its board prompt, or the built-in board
 prompt when blank. It then makes one combined writing call for relation commentary,
@@ -500,16 +526,16 @@ the finished digest using `{date}` and `{digest}`; it does not generate content.
 In **Tasks → Weeklyreport → Board settings**, configure **Weekly topic terms** for
 each board. All term lists start empty; the repository contains no customer topic
 preset. These rules belong to `weeklyreport.boards[].topicRules`, independently
-of TopNews and the shared section:
+of TopNews:
 
 - **Topic matching** requires any or all configured topic terms.
 - **Required scenario terms** and **Required practice terms** are optional AND
   groups: at least one term from each configured group must also match.
 - **Excluded topic terms** explicitly reject matches in the title by default;
   choose **Title and returned evidence** to apply them to the body too.
-- Topic rules replace shared section include keywords for this weekly board by
-  default. **Keep section include keywords** applies both constraints. Shared
-  exclusion keywords always apply; TopNews retains its own selection and scoring.
+- Topic rules replace this board's include keywords by default. In **Advanced settings**,
+  **Also require include keywords** applies both constraints. This board's exclusion
+  keywords always apply; TopNews retains its independent selection and scoring.
 
 Matching uses the title and all returned blocks of each article, with Unicode/case
 normalization and Latin word boundaries (`AI` matches `AI社工`, not `Retail`). It is

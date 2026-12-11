@@ -301,9 +301,8 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
     participants = set(result.get('candidates', {}).get('candidatePublishers') or [])
     recorded = (ledger.record(today, selected_keys, participants)
                 if record_penalty and selected else False)
-    boards_with_items = [board for board, rows
-                         in result.get('candidates', {}).get('boards', {}).items()
-                         if rows]
+    selected_boards = {item.get('section') for item in selected}
+    boards_with_items = [view.title for view in boards if view.title in selected_boards]
     logger.info('shadow topnews generated: date=%s selected=%s source=%s fact=%s',
                 today, len(selected), result.get('source'), bool(fact))
     daemon.state.event('report_topnews',

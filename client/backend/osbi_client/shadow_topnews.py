@@ -20,8 +20,8 @@ from .shadow_snapshot import strip_publish_date_suffix
 
 logger = logging.getLogger(__name__)
 
-# Candidate pool larger than top_n so editor dedupe still fills the board.
-CANDIDATE_POOL_SIZE = 5
+# Each board offers the editor more candidates than its output limit.
+CANDIDATE_POOL_MULTIPLIER = 2
 WELCOME = 'Daily intelligence brief'
 SUFFIX = ''
 GENERAL_LOCALITY_RULES = (
@@ -50,7 +50,8 @@ SYSTEM_PROMPT = (
     "second session, Jiangsu vs national) are different events; do not merge them. When candidates "
     "are repetitive or insufficient, return fewer instead of filling the quota with duplicates. "
     "{locality_rules} Graph relations are extracted evidence; never invent facts. Output selected "
-    "items one per line as [n] inside <links></links>. No explanation."
+    "items one per line as [n] inside <links></links>. If no candidate qualifies, output "
+    "<links></links>. No explanation."
 )
 FACT_SELECT_PROMPT = (
     "You are an editor preparing a daily brief. The user provides candidate facts extracted from "
@@ -166,6 +167,7 @@ def format_push(selected: list, *, date: str, welcome: str, suffix: str,
 
 async def _select_board(llm: ReportLlm | None, *, board: str, rows: list,
                         top_n: int, prompt: str = '',
+                        intent: str = '',
                         locality_rules: str | None = None) -> tuple[list, str, str, str]:
     """Run the editor once per board, matching the traditional per-section cap."""
     markdown, link_dict = format_markdown({'boards': {board: rows}})
@@ -186,7 +188,8 @@ async def _select_board(llm: ReportLlm | None, *, board: str, rows: list,
                 system_prompt = prompt
         messages = [
             dict(role='system', content=system_prompt),
-            dict(role='user', content=f'<markdown>\n{markdown}\n</markdown>'),
+            dict(role='user', content=(f'Selection intent:\n{intent}\n\n' if intent else '')
+                 + f'<markdown>\n{markdown}\n</markdown>'),
         ]
         try:
             reply = await llm.chat(messages, temperature=0.1, max_tokens=1024,
@@ -198,7 +201,9 @@ async def _select_board(llm: ReportLlm | None, *, board: str, rows: list,
             reply = ''
             source = f'fallback:{error}'
     selected = _parse_links(reply, link_dict, top_n)
-    if not selected:
+    selection = re.search(r'<links>(.*?)</links>', reply or '', re.DOTALL | re.IGNORECASE)
+    explicit_empty = source == 'llm' and selection is not None and not selection.group(1).strip()
+    if not selected and not explicit_empty:
         selected = _fallback({'boards': {board: rows}}, top_n)
         if source == 'llm':
             source = 'fallback'
@@ -223,7 +228,9 @@ async def select_topnews(services, *, from_date: str, to_date: str,
     """Candidate pool -> per-board editor -> selected items with evidence."""
     views = _board_views(boards)
     names = list(views) or (list(boards) if boards else None)
-    pool = max([view.topN for view in views.values()] + [CANDIDATE_POOL_SIZE])
+    pool = ({name: (top_n or view.topN) * CANDIDATE_POOL_MULTIPLIER
+             for name, view in views.items()} if views
+            else (top_n or 3) * CANDIDATE_POOL_MULTIPLIER)
     candidates = topnews_candidates(
         services, from_date=from_date, to_date=to_date, boards=names,
         per_board=pool, board_views=views,
@@ -248,7 +255,8 @@ async def select_topnews(services, *, from_date: str, to_date: str,
                           else None)
         picked, board_source, reply, markdown = await _select_board(
             llm, board=board, rows=rows, top_n=board_top,
-            prompt=view.prompt if view else '', locality_rules=locality_rules)
+            prompt=view.prompt if view else '', intent=view.intent if view else '',
+            locality_rules=locality_rules)
         selected.extend(picked)
         board_sources[board] = board_source
         replies.append(f'## {board}\n{reply}')

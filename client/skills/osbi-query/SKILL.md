@@ -90,16 +90,16 @@ service failure keeps evidence; report uncertainty honestly.
 ## Prepare TopNews or Weeklyreport for the agent to write
 
 Read the intended `reportProfiles` entry and task. Use the requested department/
-profile or clarify when multiple profiles fit. A section defines heading,
-channels and query; a task board overlays selector/count/intent. Use stable
-profile and section IDs explicitly: defaults such as TopNews `board="policy"`
+profile or clarify when multiple profiles fit. Each task owns independent boards
+with heading, channels, query, selector/count/intent. Use stable profile and board
+IDs explicitly: defaults such as TopNews `board="policy"`
 may not exist in the user's configuration.
 
 MCP calls:
 
 ```text
-topnews_select(channel, from_date, to_date, board=SECTION_ID, profile=PROFILE_ID)
-weekly_select(channel, from_date, to_date, board=SECTION_ID,
+topnews_select(channel, from_date, to_date, board=BOARD_ID, profile=PROFILE_ID)
+weekly_select(channel, from_date, to_date, board=BOARD_ID,
               profile=PROFILE_ID, candidate_uris=[GRAPH_ENTITY_URI, ...])
 weekly_record(channel, plan_id)
 ```

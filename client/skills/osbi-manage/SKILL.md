@@ -214,26 +214,31 @@ its own `apiKey`. Explain what content goes to an endpoint when configuring it.
 | `vision.concurrency` / `timeoutSeconds` | Concurrent recognitions 1–6 (default 3); per-model timeout including retries, 10–600 seconds (default 240). |
 | `reportLlm.enabled` | Report editor/writer model, default false. Independent of the agent host's model. Disabled/unavailable models use deterministic fallbacks. |
 | `reportLlm.baseUrl` / `apiKey` / `model` | OpenAI-compatible report endpoint, write-only key, model ID. All initially empty; endpoint and model are required when enabled. Deploy the model service separately. |
-| `reportLlm.timeoutSeconds` | Report request timeout, 10–600 seconds, default 240. Evidence and report prompts go to this endpoint. |
+| `reportLlm.timeoutSeconds` | Report request timeout, 10–600 seconds, default 240; configured on Tasks. Evidence and report prompts go to this endpoint. |
 
-## Report profiles, sections and tasks
+## Report profiles and independent task boards
 
 `reportProfiles[]` stores client-local interests. Each profile has a stable `id`,
-display `name`, `sections`, `targets`, `topnews` and `weeklyreport`. Profile,
-section and target IDs use letters/digits/`_`/`-`, start with an alphanumeric and
-are at most 64 characters. Use distinct profile IDs for departments; preserve
-other profiles. Limits: 30 profiles; 20 sections and 10 targets per profile;
-20 boards/target references per task.
+display `name`, `targets`, `topnews` and `weeklyreport`. Each task owns complete
+boards with `id`, `title`, `channels`, `query` and `localRules`. Profile, board and
+target IDs use letters/digits/`_`/`-`, start with an alphanumeric and are at most
+64 characters. Limits: 30 profiles, 10 targets per profile, 20 boards/target
+references per task. Board IDs and titles must each be unique within their task;
+the same ID may appear independently in both tasks.
 
-Fresh profiles contain no sections or task boards and both tasks start disabled.
-Sections are shared templates; tasks overlay them by section ID. Changing a
-section affects both tasks that use it. Change the overlay when only one task's
-item count, purpose, prompt or scope should differ.
+Fresh profiles have no boards and both tasks start disabled. The Tasks page contains
+the report model editor, independent board editors, schedules and delivery. Default source
+scope and Jev stay in Query settings and apply to API queries too. Copying a board
+is a one-time copy, not a live reference. Legacy `sections` plus `boards[].section`
+inputs are accepted and materialized into full boards while retaining IDs, effective
+rules, task prompts/schedules/targets and archived unused sections. Read config
+before editing; returned boards are canonical and must be edited directly.
+`sections` is legacy archive data and no longer controls existing boards.
 
-| `sections[]` field | Meaning |
+| Board field (`topnews.boards[]` / `weeklyreport.boards[]`) | Meaning |
 | --- | --- |
-| `id` / `title` | Stable reference ID and output heading. IDs and titles must each be unique within the profile. |
-| `channels` | 1–8 unique existing server channels merged for backend-generated reports. Sections may combine/share channels. |
+| `id` / `title` | Stable history/reference ID and output heading, unique within each task. |
+| `channels` | 1–8 unique existing server channels merged for backend-generated reports. |
 | `query.text` | Literal case-insensitive substring in evidence title/body, at most 1000 characters; not a semantic relevance prompt. Empty adds no text filter. |
 | `query.entityUris` | Up to 500 graph entity URIs; keeps evidence involving any listed entity. Use discovered URIs, not `article:` item references. |
 | `query.contentTypes` | Up to 20 content-type labels returned by evidence, matching any listed label. Empty accepts all; these are not ontology classes. |
@@ -251,16 +256,17 @@ item count, purpose, prompt or scope should differ.
 | `schedule.time` | One `HH:MM` generation time; not source capture times. Default profiles use TopNews `08:40`, Weeklyreport `07:50`. |
 | `schedule.weekday` | Lowercase `monday`…`sunday`, or null for daily. Default Weeklyreport is Monday; TopNews is daily. |
 | `schedule.timezone` | IANA zone, default `Asia/Shanghai`. Collect sources early enough for server batch processing before generation. |
-| `boards` | Ordered section overlays; each section appears at most once per task. Order defines report section order. |
-| `boards[].section` | Reference to a configured section ID. |
+| `boards` | Ordered complete task-local boards. Order defines report section order. |
+| `boards[].id` | Stable task-local board ID; legacy `section` inputs are accepted only with a matching archived section. |
 | `boards[].selector` | `candidates`: TopNews editorial pool; `action`: weekly action networks; `policy`: policy/action chains; `evidence`: generic originals. Default `candidates`. Specialized selectors depend on available schema data. |
-| `boards[].topN` | Requested maximum items, 1–20, default 3; insufficient evidence may yield fewer. |
+| `boards[].topN` | Requested maximum items, 1–20, default 3. Full TopNews gives its editor up to twice this count; a valid empty selection stays empty. |
+| `boards[].excludeZeroRelation` | Full TopNews generation only: exclude articles marked `zero_relation`, default true. False admits them while retaining other quality filters and the existing target-leader exception. |
 | `boards[].minEdges` | Minimum supporting relations for action-network candidates, 1–100, default 4; not an evidence-page limit. |
-| `boards[].purpose` | Local writing intent/optional Jev intent, at most 4000 characters. Does not become shared-server relevance or automatic topical filtering. |
+| `boards[].purpose` | Local TopNews editor/weekly writer intent and optional Jev intent, at most 4000 characters. Does not become shared-server relevance or automatic topical filtering. |
 | `boards[].prompt` | Board-level writer/editor prompt override, at most 8000 characters. |
-| `boards[].sourceScope` | `inherit` (default), `all` or `own`. Resolution: explicit board scope → explicit section scope → `queryDefaults.sourceScope`. |
+| `boards[].sourceScope` | `inherit` (default), `all` or `own`. Resolution: explicit board scope → board query scope → `queryDefaults.sourceScope`. The UI clears the query override when scope changes. |
 | `boards[].topicRules` | Weekly-only article rules; all word lists start empty. `focusKeywords` requires any/all terms (`focusMatch`); `focusContexts` and `practiceKeywords` each require one match when configured. `noiseKeywords` hard-excludes title matches by default, or title/body with `noiseScope: all`. Each list allows 50 terms of 1–120 characters. Topic score precedes graph/locality tie-breakers and supports sparse graphs. |
-| `boards[].topicRules.inheritSectionKeywords` | Default false: an active weekly topic rule replaces shared include keywords; true requires both. Shared exclusions remain active. TopNews is unchanged. |
+| `boards[].topicRules.inheritSectionKeywords` | Default false: an active weekly topic rule replaces this board's include keywords; true requires both. Its exclusions remain active. TopNews is unchanged. |
 | `boards[].format` | Weekly writing format: `four-part` (default) or `prose`. Known field labels stay Normal paragraphs; topic titles are Heading 3. Custom prompts remain full overrides. |
 | `prompt` | Task-level prompt override, at most 12000 characters. TopNews uses it for the Do you Know fact editor; Weeklyreport uses it for one combined relations/analysis/digest call after board drafts, requiring `<relations>`, `<analysis>`, `<digest>` tags. Empty keeps the built-in prompt. |
 | `targetIds` | IDs of profile-level targets used by this task. Empty means no delivery destinations. |

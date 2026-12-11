@@ -1,10 +1,4 @@
-"""Downstream report tasks: shared sections, task overlays, schedules and targets.
-
-Sections are node-local templates (title/channels/query/territory/local rules).
-A task board is a read-only overlay (selector/topN/minEdges/purpose/prompt) over
-one section; the section itself is never mutated. Server channels remain global;
-boards are local report units and may share or combine channels.
-"""
+"""Independent local report boards, legacy section migration, schedules and targets."""
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 import re
@@ -88,6 +82,7 @@ class ReportSection(StrictModel):
 
 
 class ReportBoardOverride(StrictModel):
+    """Legacy input accepted when a profile supplies the referenced section."""
     section: str = Field(min_length=1, max_length=120)
     selector: Literal["candidates", "action", "policy", "evidence"] = "candidates"
     topN: int = Field(default=3, ge=1, le=20)
@@ -97,6 +92,20 @@ class ReportBoardOverride(StrictModel):
     sourceScope: Literal["inherit", "all", "own"] = "inherit"
     topicRules: ReportTopicRules = Field(default_factory=ReportTopicRules)
     format: Literal["four-part", "prose"] = "four-part"
+    excludeZeroRelation: bool = True
+
+
+class ReportBoard(ReportSection):
+    """One task's complete retrieval and editorial settings."""
+    selector: Literal["candidates", "action", "policy", "evidence"] = "candidates"
+    topN: int = Field(default=3, ge=1, le=20)
+    minEdges: int = Field(default=4, ge=1, le=100)
+    purpose: str = Field(default="", max_length=4000)
+    prompt: str = Field(default="", max_length=8000)
+    sourceScope: Literal["inherit", "all", "own"] = "inherit"
+    topicRules: ReportTopicRules = Field(default_factory=ReportTopicRules)
+    format: Literal["four-part", "prose"] = "four-part"
+    excludeZeroRelation: bool = True
 
 
 class ReportSchedule(StrictModel):
@@ -129,7 +138,7 @@ class ReportSchedule(StrictModel):
 class ReportTask(StrictModel):
     enabled: bool = False
     schedule: ReportSchedule
-    boards: list[ReportBoardOverride] = Field(default_factory=list, max_length=20)
+    boards: list[ReportBoard | ReportBoardOverride] = Field(default_factory=list, max_length=20)
     targetIds: list[str] = Field(default_factory=list, max_length=20)
     dryRun: bool = True
     # Weeklyreport only: deliver the generated docx alongside the text digest.
@@ -156,8 +165,12 @@ class ReportTask(StrictModel):
 
     @model_validator(mode="after")
     def unique_boards(self):
-        if len({board.section for board in self.boards}) != len(self.boards):
-            raise ValueError("Each section may appear at most once per task")
+        keys = [board.id if isinstance(board, ReportBoard) else board.section for board in self.boards]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Board IDs must be unique within each task")
+        titles = [board.title for board in self.boards if isinstance(board, ReportBoard)]
+        if len(set(titles)) != len(titles):
+            raise ValueError("Board titles must be unique within each task")
         if self.enabled and not self.boards:
             raise ValueError("An enabled report task requires at least one section")
         return self
@@ -214,10 +227,51 @@ class ReportTarget(StrictModel):
 class ReportProfile(StrictModel):
     id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
     name: str = Field(min_length=1, max_length=120)
+    # Retain legacy templates, including unused ones, without live board links.
     sections: list[ReportSection] = Field(default_factory=list, max_length=20)
     targets: list[ReportTarget] = Field(default_factory=list, max_length=10)
     topnews: ReportTask
     weeklyreport: ReportTask
+
+    @model_validator(mode="before")
+    @classmethod
+    def expand_legacy_sections(cls, value):
+        """Materialize legacy overlays and give each task its own nested objects."""
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        raw_sections = data.get("sections", [])
+        if not isinstance(raw_sections, list):
+            return data
+        sections = {}
+        for raw in raw_sections:
+            section = ReportSection.model_validate(raw)
+            sections[section.id] = section
+        for task_name in ("topnews", "weeklyreport"):
+            raw_task = data.get(task_name)
+            if isinstance(raw_task, ReportTask):
+                task = raw_task.model_dump()
+            elif isinstance(raw_task, dict):
+                task = dict(raw_task)
+            else:
+                continue
+            raw_boards = task.get("boards", [])
+            if not isinstance(raw_boards, list):
+                continue
+            boards = []
+            for raw_board in raw_boards:
+                raw = raw_board.model_dump() if isinstance(raw_board, StrictModel) else raw_board
+                if isinstance(raw, dict) and "section" in raw:
+                    overlay = ReportBoardOverride.model_validate(raw)
+                    section = sections.get(overlay.section)
+                    if section is None:
+                        raise ValueError(f"{task_name} references unknown section: {overlay.section}")
+                    # model_dump creates separate nested query/rule containers.
+                    raw = {**section.model_dump(), **overlay.model_dump(exclude={"section"})}
+                boards.append(raw)
+            task["boards"] = boards
+            data[task_name] = task
+        return data
 
     @model_validator(mode="after")
     def validate_profile(self):
@@ -228,9 +282,8 @@ class ReportProfile(StrictModel):
             raise ValueError("Section titles must be unique")
         for task_name in ("topnews", "weeklyreport"):
             task = getattr(self, task_name)
-            unknown = [board.section for board in task.boards if board.section not in section_ids]
-            if unknown:
-                raise ValueError(f"{task_name} references unknown sections: {unknown}")
+            if any(not isinstance(board, ReportBoard) for board in task.boards):
+                raise ValueError(f"{task_name} requires complete board settings")
             unknown_targets = [target for target in task.targetIds
                                if target not in {t.id for t in self.targets}]
             if unknown_targets:
@@ -248,7 +301,7 @@ class ReportProfile(StrictModel):
 
 @dataclass(frozen=True)
 class BoardView:
-    """Read-only merged view of one section and its task overlay."""
+    """Read-only task board with its effective source scope."""
     id: str
     title: str
     channels: tuple[str, ...]
@@ -264,6 +317,7 @@ class BoardView:
     profile: str
     topicRules: ReportTopicRules = field(default_factory=ReportTopicRules)
     format: str = "four-part"
+    excludeZeroRelation: bool = True
 
     @property
     def intent(self) -> str:
@@ -275,7 +329,7 @@ class BoardView:
 
 
 def default_report_profiles() -> list[ReportProfile]:
-    """Provide an empty workspace; users choose sections before enabling tasks."""
+    """Provide an empty workspace; users add boards before enabling tasks."""
     return [ReportProfile(
         id="default", name="Default",
         topnews=ReportTask(schedule=ReportSchedule(time="08:40")),
@@ -283,59 +337,46 @@ def default_report_profiles() -> list[ReportProfile]:
     )]
 
 
-def _source_scope(default_scope, section, override):
-    if override.sourceScope != "inherit":
-        return override.sourceScope
-    if section.query.sourceScope != "inherit":
-        return section.query.sourceScope
+def _source_scope(default_scope, board):
+    if board.sourceScope != "inherit":
+        return board.sourceScope
+    if board.query.sourceScope != "inherit":
+        return board.query.sourceScope
     return default_scope
+
+
+def _board_view(config, profile, task, board):
+    return BoardView(
+        id=board.id, title=board.title, channels=tuple(board.channels),
+        query=board.query, localRules=board.localRules,
+        selector=board.selector, topN=board.topN, minEdges=board.minEdges,
+        purpose=board.purpose, prompt=board.prompt,
+        sourceScope=_source_scope(config.queryDefaults.sourceScope, board),
+        task=task, profile=profile.id, topicRules=board.topicRules,
+        format=board.format, excludeZeroRelation=board.excludeZeroRelation)
 
 
 def board_views(config, profile_id: str, task: str) -> list[BoardView]:
     profile = next((p for p in config.reportProfiles if p.id == profile_id), None)
     if profile is None:
         raise ValueError("Report profile not configured on this client")
-    task_config = getattr(profile, task)
-    views = []
-    for board in task_config.boards:
-        section = profile.section(board.section)
-        views.append(BoardView(
-            id=section.id, title=section.title, channels=tuple(section.channels),
-            query=section.query, localRules=section.localRules,
-            selector=board.selector, topN=board.topN, minEdges=board.minEdges,
-            purpose=board.purpose, prompt=board.prompt,
-            sourceScope=_source_scope(config.queryDefaults.sourceScope, section, board),
-            task=task, profile=profile.id, topicRules=board.topicRules,
-            format=board.format))
-    return views
+    return [_board_view(config, profile, task, board) for board in getattr(profile, task).boards]
 
 
 def resolve_board(config, profile_id, task, board_id, channel):
-    """Return the merged BoardView for one task/section, validating the channel."""
+    """Resolve a task-local board by stable ID or title and validate its channel."""
     profile = next((p for p in config.reportProfiles if p.id == profile_id), None)
     if profile is None:
         raise ValueError("Report profile not configured on this client")
     task_config = getattr(profile, task)
-    override = next((b for b in task_config.boards
-                     if b.section == board_id), None)
-    if override is None:
-        section = next((s for s in profile.sections
-                        if s.title == board_id), None)
-        override = next((b for b in task_config.boards
-                         if section and b.section == section.id), None)
-    if override is None:
+    board = next((b for b in task_config.boards if b.id == board_id), None)
+    if board is None:
+        board = next((b for b in task_config.boards if b.title == board_id), None)
+    if board is None:
         raise ValueError("Board is not configured for this task")
-    section = profile.section(override.section)
-    if channel not in section.channels:
+    if channel not in board.channels:
         raise ValueError("Board is not configured for this channel")
-    return profile, BoardView(
-        id=section.id, title=section.title, channels=tuple(section.channels),
-        query=section.query, localRules=section.localRules,
-        selector=override.selector, topN=override.topN, minEdges=override.minEdges,
-        purpose=override.purpose, prompt=override.prompt,
-        sourceScope=_source_scope(config.queryDefaults.sourceScope, section, override),
-        task=task, profile=profile.id, topicRules=override.topicRules,
-        format=override.format), override.purpose or section.title
+    return profile, _board_view(config, profile, task, board), board.purpose or board.title
 
 
 def next_run_at(schedule: ReportSchedule, *, now: datetime | None = None) -> float:

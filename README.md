@@ -71,8 +71,8 @@ content keep their original language.
 | --- | --- |
 | `/settings` — Sources | Server access, web/RSS/MP sources, multiple daily capture times, interval fallback, browser preferences and vision. |
 | `/graph` — Intelligence graph | Search entities, inspect relationships, paths and original evidence. |
-| `/query` — Query settings | Shared/own source scope, optional Jev post-filtering, local report/query model. |
-| `/tasks` — Tasks | Profiles, shared sections, task boards/prompts, report schedules, output copy and DOCX filename. |
+| `/query` — Query settings | Shared/own source scope and optional Jev post-filtering for reports and API queries. |
+| `/tasks` — Tasks | Report model, profiles, independent task boards/prompts, report schedules, output copy and DOCX filename. |
 | `/reports` — Outputs | Manual reports, recent files/run logs and delivery targets. |
 | `/notifications` — Notifications | Collection progress and pending manual actions. |
 
@@ -83,9 +83,8 @@ and interval `0` means manual only. Source capture and report generation are
 separate schedules.
 
 TopNews and Weeklyreport run manually or on their own schedules. Configure your
-local writing model in Query settings; its endpoint and model name start empty,
-and it is disabled until configured. Fresh report profiles have no sections or task
-boards. The installer does not install a model server. Model
+local writing model in Tasks; its endpoint and model name start empty,
+and it is disabled until configured. Fresh report profiles have no task boards. The installer does not install a model server. Model
 failure falls back to deterministic formatting. Outputs are saved locally even
 in dry-run mode. Actual delivery requires configured, enabled targets and dry-run
 off: wechat-linux-container supports text; Awada and WeCom group webhooks support

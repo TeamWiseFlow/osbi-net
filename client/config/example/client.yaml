@@ -70,8 +70,8 @@ nodeRules:
 reportProfiles:
   - id: default
     name: Default
-    # Add sections with a title and one or more server channel IDs.
-    sections: []
+    # Add independent boards directly to each task, with id/title/channels.
+    # Legacy sections are accepted for migration; new configurations need none.
     targets: []
     topnews:
       enabled: false
