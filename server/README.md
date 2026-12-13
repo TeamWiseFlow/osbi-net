@@ -14,6 +14,16 @@
 > mutation leaves the returned full view's revision blank so it is checked again.
 > This supports the client's saved dashboard views; changed views are replaced
 > in full. See [dashboard caching](../client/README.md#dashboard-pages).
+> Query reads also reuse prepared entries, normalized snapshots and graph indexes
+> per service and library revision, with concurrent preparation shared. At most
+> eight libraries and eight channel snapshots per library are retained, alongside
+> each library-wide snapshot. Channel evidence normalization stays separate from
+> the library-wide graph. Authentication and source-scope filtering still run on
+> each request. Entity/path queries reuse URI, alias, name, class and adjacency
+> indexes and include schema labels, allowing updated clients to skip `/stats`.
+> Evidence filtering, sorting and cursor paging remain request-local; no query
+> result or filtered-page cache is introduced. Cold reads and changed revisions
+> still prepare complete read views. The cache is in memory and resets on restart.
 > The remaining sections still describe the retired runtime; use the implementation
 > and `server/config/example/runtime.yaml` for current configuration.
 

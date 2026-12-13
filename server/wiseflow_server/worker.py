@@ -19,6 +19,7 @@ from .metrics import NodeSourceMetrics
 from .ontology import OntologyExtractor
 from .ontology_queue import OntologyQueue
 from .ontology_batch import OntologyBatch
+from .query_cache import QueryCache
 from .publication_date import TIMEZONE, check_window, extract_publication_date, window_bounds
 from .runtime_config import StoreRegistry
 
@@ -64,6 +65,7 @@ class ExtractionService:
         self._custom_ontology = ontology
         self.ontology = self.extract_ontology
         self.queue = OntologyQueue(db)
+        self.query_cache = QueryCache(self)
         self.metrics = NodeSourceMetrics(db)
         self.batch = OntologyBatch(settings, self.queue, self.ontology, chat,
                                    refresh=self.refresh_viewer if self.ontology_engine else None,
@@ -132,6 +134,7 @@ class ExtractionService:
 
     async def close(self):
         await self.batch.close()
+        self.query_cache.clear()
         if self.monitor is not None:
             await self.monitor.close()
         for engine in self.ontology_engines.values():

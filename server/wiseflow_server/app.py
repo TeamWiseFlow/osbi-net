@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from llm_client import LLMClient
 from .constant import Settings
 from .evidence import EvidenceQuery, evidence_page
-from .read_model import cached_snapshot
+from .query_cache import cache_for
 from .models import BatchRequest, ExtractRequest, ExtractResponse, PROTOCOL_VERSION
 from .ontology_batch import BatchBusy
 from .worker import ExtractionService
@@ -160,25 +160,9 @@ def create_app(service=None):
         engine = active.engine(store_id)
         if engine is None:
             raise HTTPException(503, 'Ontology engine is unavailable')
-        receipts = await active.queue.done_receipts(store_id)
-        seeds = getattr(active.settings, 'seed_paths', None)
-
-        def load():
-            entries = []
-            for job in receipts:
-                result = engine.store.read(job['receipt']['id'])
-                if result is None:
-                    continue
-                provenance = result.get('provenance') or {}
-                if channel is not None and provenance.get('channel') != channel.id:
-                    continue
-                entries.append((job['id'], result))
-            return entries, cached_snapshot(store_id, entries, seed_paths=seeds,
-                                            namespace=str(getattr(active.settings, 'data_dir', 'default')))
-
-        entries, snapshot = await asyncio.to_thread(load)
+        view = await cache_for(active).get(store_id, channel=channel.id if channel else None)
         try:
-            return evidence_page(entries, request, library_id=store_id, snapshot=snapshot,
+            return evidence_page(view.entries, request, library_id=store_id, snapshot=view.snapshot,
                                  channel=channel, node_id=node_id)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error

@@ -113,7 +113,8 @@ async def fetch(daemon, method, path, payload=None, query_string=""):
         body = {"source": (payload or {}).get("source", ""), "target": (payload or {}).get("target"),
                 "maxHops": (payload or {}).get("depth", 1), "libraryId": store}
         result = await server_request(config, "POST", "/v1/ontology/query", body, transport=transport)
-        stats = await _optional(config, f"/v1/ontology/stats?libraryId={store}", transport)
+        stats = {} if result.get('schemaId') else await _optional(
+            config, f"/v1/ontology/stats?libraryId={store}", transport)
         return label_graph(result, stats)
     if action == "entities":
         suffix = f"?{query_string}&libraryId={store}" if query_string else f"?libraryId={store}"

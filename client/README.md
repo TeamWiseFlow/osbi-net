@@ -473,6 +473,16 @@ Schema labels in updated graph responses avoid an extra full scan for display
 labels. Node names and relationship labels are always shown, including on large
 graphs; ordinary transitions are disabled above 300 nodes or 600 relationships.
 
+Updated servers also reuse prepared graph and evidence read views while their
+version is unchanged. Entity URI, alias, exact-name, class and relationship
+adjacency indexes are shared by entity and path queries. Query responses carry
+schema labels, saving the client's separate stats request; older servers keep
+the existing label fallback. Library-wide and channel-specific evidence views
+stay separate, and each request still applies its own source scope, filters
+and authorization. Evidence pagination continues to filter and sort per request;
+filtered page results are not cached. This optimization needs a server update,
+plus a client update to skip the extra label request.
+
 ## Configure Reports
 
 In **Tasks → Report model**, configure and enable the report model. It starts disabled,
