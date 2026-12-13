@@ -275,7 +275,11 @@ class Daemon:
         valid_meta = {k: str(meta.get(k) or "") for k in SourceMeta.model_fields if k not in {"adapter", "textOnly", "mediaPending"}}
         valid_meta.update(textOnly=True, mediaPending=bool(meta.get("mediaPending")), adapter=meta.get("adapter") or "browser")
         if valid_meta["mediaPending"]:
-            self.state.event("media_pending", "正文图片尚未识别，本次仅提交可用文字", run_id=run_id, level="warning")
+            message = ("正文图片识别未全部完成，部分图片识别失败或暂不可用，本次提交已获取的文字"
+                       if config.vision.enabled else "图片识别未启用，本次提交页面文字")
+            self.state.event("media_pending", message, run_id=run_id,
+                             level="warning" if config.vision.enabled else "info",
+                             details={"url": url})
         links = []
         for link in material["links"]:
             link_url = material["localMaps"]["urls"][link["id"]]

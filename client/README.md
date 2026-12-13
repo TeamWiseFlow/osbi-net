@@ -545,8 +545,8 @@ variables take precedence over the common override:
 | --- | --- |
 | `OSBI_REPORT_LLM_TIMEOUT_SECONDS` | All report-model stages. |
 | `OSBI_JEV_TIMEOUT_SECONDS` | Jev decision requests. |
-| `OSBI_VISION_TIMEOUT_SECONDS` | Each vision-model attempt, including retries; also the page-budget fallback. |
-| `OSBI_VISION_PAGE_TIMEOUT_SECONDS` | Total image-enrichment wait for one page; default 300. |
+| `OSBI_VISION_TIMEOUT_SECONDS` | Each vision-model attempt, including retries. |
+| `OSBI_VISION_PAGE_TIMEOUT_SECONDS` | Optional total image-enrichment wait for one page; applies only when explicitly set. |
 | `OSBI_SERVER_READ_TIMEOUT_SECONDS` | Reads from the shared server, including material selection. |
 | `OSBI_SELECTION_READ_TIMEOUT_SECONDS` | Material-selection reads; overrides the general server-read variable. |
 | `OSBI_LOCAL_API_TIMEOUT_SECONDS` | CLI/MCP waits for the local backend; set this in the agent/CLI process too. |
@@ -562,6 +562,19 @@ its existing `WISEFLOW_LLM_TIMEOUT` override has higher priority.
 HTTPX request settings bound individual network waits rather than complete
 multi-stage reports. Vision and Server model attempts also have an overall model
 deadline. Queueing, multiple batches and fallback models may add to total runtime.
+
+Vision has no additional page deadline by default, allowing queued images and
+fallback models to complete their individually bounded attempts. Set
+`OSBI_VISION_PAGE_TIMEOUT_SECONDS` to impose a separate total page budget. On
+expiry, unfinished recognition requests are cancelled before available page text
+is submitted. Cancelling the collection task also stops its recognition requests.
+
+Images with sufficient alt text, or non-link images in paragraphs longer than
+150 characters, skip recognition because the available text is sufficient under
+the collection rules. This produces an informational notice. Disabled recognition
+also produces an informational notice; incomplete enabled recognition remains a
+warning. Model/request errors can fall through to another configured model;
+explicit invalid-image errors stop the chain.
 
 ### Weekly Topic Selection
 

@@ -23,12 +23,14 @@ PROMPT = """逐字提取图片中实际可辨认的文字，保留阅读顺序�
 DECORATIVE_MARKER = "§decorative-image§"
 EMPTY_MARKERS = {"§to_be_recognized_by_visual_llm§", "**empty**"}
 RETRY_STATUSES = {429, 500, 502, 503, 504}
-INVALID_IMAGE_STATUSES = {400, 413, 415, 422}
 INVALID_IMAGE_CODES = {"20015", "20040"}
 MAX_ATTEMPTS = 3
 BACKOFF_BASE_SECONDS = 20
 _INVALID_DETAIL = re.compile(
-    r"invalid image|not a valid image|downloadable URL|image.{0,40}(invalid|unsupported|too large|exceed)",
+    r"\binvalid image\b|\bnot a valid image\b|\bbad image\b|\bdownloadable URL\b|"
+    r"\bunsupported image (?:format|type)\b|\bimage (?:format|type)\b.{0,40}\bunsupported\b|"
+    r"\bimage(?: (?:data|file|url|size|dimensions|resolution))?\s+(?:(?:is|was)\s+)?"
+    r"(?:invalid\b|too large\b|exceeds?\b|unsupported or too large\b)",
     re.IGNORECASE)
 _THINK_TAG = re.compile(r"<think>.*?</think>", re.DOTALL)
 
@@ -61,7 +63,10 @@ def _extract_code(text):
 
 
 def _is_invalid_image(status, text, code):
-    return status in INVALID_IMAGE_STATUSES or str(code) in INVALID_IMAGE_CODES or bool(_INVALID_DETAIL.search(text or ""))
+    # Generic client errors may describe unsupported models or request options.
+    # Successful OCR text may itself contain error messages; never classify it.
+    return str(code) in INVALID_IMAGE_CODES or (
+        status in {400, 413, 415, 422} and bool(_INVALID_DETAIL.search(text or "")))
 
 
 class VisionClient:

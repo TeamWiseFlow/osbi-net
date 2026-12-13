@@ -323,7 +323,7 @@ async function settingsPage(version) {
         field(t("Vision key"), visionKey, t("Stored locally and never sent to the shared server. Required for remote recognition.")),
         field(t("Primary model"), visionModel), field(t("Fallback model"), visionFallback, t("Optional.")),
         field(t("Supplementary model"), visionExtra, t("Optional.")), field(t("Concurrency"), visionConcurrency, t("1–6, shared across tasks.")),
-        field(t("Timeout / seconds"), visionTimeout, t("Default 300 seconds per model. Environment variables can override model and page timeouts. Timeout fallback preserves the page."), true))));
+        field(t("Timeout / seconds"), visionTimeout, t("Default 300 seconds per model. Page timeouts are optional; recognition failures preserve available page text."), true))));
 
     root.replaceChildren(heading(t("Sources"), t("Configure the shared server, collection sources, browser preferences and vision models.")), el("div", { class: "form-layout" }, el("aside", { class: "section-index" }, el("div", {}, t("◈ Shared server")), el("div", {}, t("↗ Collection sources")), el("div", {}, t("⚙ Collection preferences")), el("div", {}, t("▣ Image recognition"))), forms));
   } catch (e) { banner(e.message); }

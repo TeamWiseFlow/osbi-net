@@ -1,52 +1,136 @@
 # OSBI-NET
 
-English | [Simplified Chinese](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md)
 
-Open-Source Business Intelligence Network
+**Open-Source Business Intelligence Network — distributed collection, shared intelligence.**
 
-OSBI-Net connects independently deployed acquisition clients to a shared
-intelligence server. Clients collect source material; the server extracts entities
-and relationships, retains original evidence, and serves channel-based queries.
+OSBI-Net is built for enterprises with multiple departments, subsidiaries and
+business lines. Let each team collect the information it needs, bring the evidence
+into a shared repository, and connect entities and relationships across sources.
+Over time, those contributions build a group-wide, ontology-based world model
+that supports both everyday reports and your own business applications.
 
-> In November 2024, Jiyue's sudden collapse left countless suppliers facing losses. Had they noticed three months earlier that Jiyue had abruptly tripled its downstream order volume without a substantial increase in sales, they might have recognized the risk.
-> This information is neither secret nor inaccessible. On the contrary, it is publicly available; extracting useful signals from it is the difficult part, like finding a few flecks of gold on a vast beach.
+> **Planning a private deployment?** We welcome inquiries at
+> **[35252986@qq.com](mailto:35252986@qq.com)** about enterprise rollout,
+> domain ontologies and integration with your existing systems.
 
-## How It Works
+## When Separate Clues Become Useful Intelligence
 
-```text
-Sources → local client (capture, clean, assign channels) → HTTPS → shared server
-                                                               relevance selection
-Local dashboard / CLI / agent ← shared evidence queries ← ontology queue + graphs
-                   └→ local TopNews / Weeklyreport → files and optional delivery
+A procurement team follows suppliers. A regional office tracks projects and
+policy changes. A business development team watches market activity. Each sees a
+different part of the same business environment.
+
+For example, a company's expansion announcement, a local project approval and
+an equipment tender may become more useful when viewed together: they could
+suggest a potential customer, a competitive move or a risk worth investigating.
+OSBI-Net gives analysts and agents a shared evidence base for examining these
+connections and checking them against the original sources.
+
+It is especially suited to organizations that want departments to collect
+independently while accumulating knowledge for the whole group. You can start
+with one server and one client, then connect more teams as the pilot grows.
+
+## What You Get
+
+| Capability | What it enables |
+| --- | --- |
+| Distributed collection | Departments run their own clients, sources and collection schedules, contributing to a shared intelligence repository. |
+| Web, RSS and optional WeChat sources | Browser-based acquisition, feed collection and an authorized WeChat module cover different information channels. |
+| Shared, traceable evidence | Retain original content blocks, source URLs and publication metadata alongside extracted entities and relationships. |
+| A domain ontology and knowledge graph | Define the entity types and relationships relevant to your organization, then accumulate a structured view of its business environment. |
+| Ready-to-use reports | Generate TopNews and weekly analysis with independent topics, selection rules, writing prompts and schedules. |
+| APIs, CLI and MCP | Reuse the same evidence and graph for enterprise applications and agent workflows. |
+| Deployment control | Host clients and the shared server in your own environment and choose your model endpoints. |
+
+## From Department Collection to Group Knowledge
+
+```mermaid
+flowchart LR
+    A["Procurement client<br/>Supplier sources"] --> S["Shared intelligence server<br/>Original evidence + ontology graphs"]
+    B["Regional client<br/>Projects and policies"] --> S
+    C["Business development client<br/>Market sources"] --> S
+    S --> R["Client reports<br/>TopNews + weekly analysis"]
+    S --> Q["APIs / MCP<br/>Business applications and agents"]
 ```
 
-| Component | Responsibilities |
+Each client manages its own sources and browser sessions. The server selects
+relevant material for configured channels, preserves original evidence and queues
+ontology extraction for batch processing. The graph dashboard lets users explore
+entities, relationships, paths and supporting sources as results become available.
+
+Nodes in the same authorized network share contributions. Queries can use shared
+evidence or only the current node's contributions; separate networks have separate
+state. Report profiles and editorial history stay on each client, so departments
+can use shared knowledge while preparing different outputs.
+
+The server's configured schemas define the domain's entity types and relationship
+types. Extracted facts and their evidence populate that model over time, building
+a reusable representation of organizations, people, projects, policies and other
+concepts relevant to your deployment.
+
+## Two Built-In Tasks, Ready for Daily Work
+
+- **TopNews:** an edited news brief organized into your own topical boards. Set
+  selection intent, keywords, locality and quality rules; the editor can choose
+  from up to twice the desired number of items. Each department can configure
+  its own focus and schedule.
+- **Weekly analysis:** combine selected evidence and graph context into thematic
+  sections and an overall analysis, with coverage history across weeks. Generate
+  Markdown, a Word document and a separate digest for review and distribution.
+
+Configure the report model, independent boards and prompts in **Tasks**. Both tasks
+support manual and scheduled runs, local files and optional delivery through
+configured WeChat, Awada or WeCom targets. WeCom group webhooks support text and
+file delivery. The dashboard is available in English and Simplified Chinese.
+
+See [report configuration](client/README.md#configure-reports) and
+[task behavior](docs/downstream-tasks.md) for selection, output and delivery details.
+
+## Build Your Own Downstream Applications
+
+The shared evidence and graph are also available through HTTP APIs, with local
+CLI and MCP interfaces for agent access. Connect them to your enterprise systems
+or agent framework to build workflows such as:
+
+| Application | How the shared knowledge can help |
 | --- | --- |
-| Shared server | Existing channel statements, relevance selection, publication-date gates, durable ontology backlog, schemas, graphs and evidence queries. |
-| Local client | Web/RSS/WeChat acquisition, manual and scheduled captures, dashboard, local caches, report selection/writing, files and delivery. |
-| Agent host | Optional management and evidence-based queries through shared skills/MCP. |
+| Evidence-based Q&A | Retrieve entities, relationships and original passages to support answers with sources. |
+| Research and writing | Assemble source material for briefings, newsletters, proposals and industry research. |
+| Public opinion analysis | Bring related organizations, events and source material together for an agent's analysis. |
+| Business risk analysis | Investigate links between suppliers, counterparties, projects and policy changes. |
+| Customer discovery | Examine expansion plans, procurement signals and project activity for potential leads. |
 
-Use independent checkouts, environments and state directories for client and
-server. Clients choose existing server channels; the server does not infer a
-channel or create one from submitted content. Multiple channels can share a
-schema/graph. Nodes in the same authorized net share evidence, while local report
-profiles and editorial histories remain independent.
+These are extension scenarios you can implement using the interfaces. The client
+ships with the two report tasks above and a DeepSeek Harness integration for
+management and querying; the underlying repository can support additional tasks
+without requiring every department to collect the same material again.
 
-The active server is `server/wiseflow_server`, using `material-extract/v4`.
-Selection returns synchronously, including links to follow; selected original
-blocks enter a durable ontology queue for independent batch processing. There is
-no standalone info/summary stage. The client does not keep a persistent graph replica.
+Start with the [HTTP contract](docs/client-server-contract.md),
+[query skill](client/skills/osbi-query/SKILL.md) and
+[CLI / agent integration guide](client/README.md#cli-and-agent-hosts).
 
-## Start a Client
+## Powered by xiaobei and xiaobei-browser
 
-For Ubuntu 22.04+ amd64, use the [tarball quick installer](client/README.md#quick-install-ubuntu-amd64).
-It installs and immediately starts the backend as `osbi-client.service`, managed
-entirely with `systemctl --user`. The next tarball also bundles pinned DeepSeek
-Harness and `dsh-feishu` with their production npm dependencies, starts
-`dsh-feishu.service`, and installs two skills into `~/.dsh/skills`. GitHub and domestic AtomGit
-installers are available, including proxy support.
+**OSBI-Net's core components come from the
+[xiaobei project](https://github.com/TeamWiseFlow/xiaobei).** In particular, its
+managed browser is adapted from **xiaobei-browser**, xiaobei's Camoufox-based
+browser stack, with persistent browser identities and sessions and support for
+visible human interaction when acquisition needs assistance.
 
-On the client host, from the repository root:
+OSBI-Net packages these core components into a standalone client/server system
+for distributed information collection and shared ontology intelligence. See
+[third-party notices](THIRD_PARTY_NOTICES.md) for dependency and browser-asset
+attribution.
+
+## Try It with One Team
+
+You need a shared server and at least one client. For a new network, have an
+administrator follow the [server guide](server/README.md) and
+[deployment guide](docs/supabase-v4-deployment.md) to configure channels, domain
+schemas, model credentials and access keys. If your organization already has a
+server, obtain its HTTPS URL and your customer/node key.
+
+On a client machine, try the current source:
 
 ```bash
 git clone --branch dev https://github.com/TeamWiseFlow/osbi-net.git
@@ -55,132 +139,32 @@ bash client/scripts/install.sh
 bash client/scripts/run.sh
 ```
 
-Open **http://127.0.0.1:8781/settings**, enter the shared server's HTTPS URL and
-customer/node key, then add sources and select their submission channels.
-The installer sets up Python dependencies, builds the browser and verifies its
-assets. It reuses suitable runtimes or provisions pinned copies in the checkout.
-A graphical session is needed for visible browser interaction. Linux x86_64 is
-the verified environment; native Windows/macOS operation is not verified.
+Open **http://127.0.0.1:8781/settings**, enter the server URL and key, add a few
+sources and choose their submission channels. After collection and the server's
+ontology batch, explore the graph and configure a report in **Tasks**.
 
-The dashboard defaults to **English** and can switch to **简体中文** in the header,
-without discarding unsaved input. TopNews' **加油站** is **Do you Know** in English.
-The language preference is per browser; evidence, configured names and report
-content keep their original language.
+Ubuntu 22.04+ x86_64 is the verified client platform; visible browser interaction
+needs a graphical session. The shared server uses Python 3.12+. Configure your
+model services separately. For packaged releases, GitHub/domestic installers,
+WeChat setup, schedules and upgrades, follow the complete client manual:
+**[English](client/README.md)** · **[简体中文](client/README.zh-CN.md)**.
 
-| Page | Purpose |
-| --- | --- |
-| `/settings` — Sources | Server access, web/RSS/MP sources, multiple daily capture times, interval fallback, browser preferences and vision. |
-| `/graph` — Intelligence graph | Search entities, inspect relationships, paths and original evidence. |
-| `/query` — Query settings | Shared/own source scope and optional Jev post-filtering for reports and API queries. |
-| `/tasks` — Tasks | Report model, profiles, independent task boards/prompts, report schedules, output copy and DOCX filename. |
-| `/reports` — Outputs | Manual reports, recent files/run logs and delivery targets. |
-| `/notifications` — Notifications | Collection progress and pending manual actions. |
+### Optional WeChat Module
 
-Each source can have multiple daily `HH:MM` capture times and its own timezone.
-The persistent backend automatically queues due captures and avoids overlapping
-runs of the same source. Daily times override the older minute interval; no times
-and interval `0` means manual only. Source capture and report generation are
-separate schedules.
+[WX_CONTAINER](WX_CONTAINER/README.md) provides deployment templates for the
+optional WeChat acquisition module. Its implementation and container images are
+private and require authorization. The public templates contain no credentials
+and do not grant access to the images. Contact us to discuss access and deployment.
 
-TopNews and Weeklyreport run manually or on their own schedules. Configure your
-local writing model in Tasks; its endpoint and model name start empty,
-and it is disabled until configured. Fresh report profiles have no task boards. The installer does not install a model server. Model
-failure falls back to deterministic formatting. Outputs are saved locally even
-in dry-run mode. Actual delivery requires configured, enabled targets and dry-run
-off: wechat-linux-container supports text; Awada and WeCom group webhooks support
-text and files. WeCom needs only a group webhook URL, without a custom application
-or an inbound callback server.
+## Private Deployment and Enterprise Integration
 
-Weeklyreport's **DOCX filename** is configurable per profile. The generator always
-appends `_{YYYYMMDD}.docx`, for example `Council weekly_20261125.docx`, using the
-generation date. This applies to saved files, listing, downloads and delivery;
-Markdown and introduction TXT keep their established filenames.
+**We welcome private deployment inquiries at
+[35252986@qq.com](mailto:35252986@qq.com).**
 
-Read the complete client manuals: **[English](client/README.md)** ·
-**[简体中文](client/README.zh-CN.md)**. They cover installation prerequisites,
-WeChat dependencies, first setup, schedules, report configuration, CLI/agents,
-caches, upgrades and troubleshooting.
-
-## Optional WeChat Module
-
-For users who need information acquisition from WeChat Official Accounts or
-WeChat groups, [WX_CONTAINER](WX_CONTAINER/README.md) provides public deployment
-templates. The module's implementation source and container images are private
-and available only after authorization. Contact
-[zm.zhao@foxmail.com](mailto:zm.zhao@foxmail.com) to request access.
-
-The templates contain no login credentials and do not grant image access. The
-image reference and Registry credentials are supplied separately. Templates are
-distributed with OSBI-Net without private Git-server keys.
-
-## Run the Shared Server
-
-Use Python 3.12+ on a separate server host. Install only the server extra:
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -c requirements.lock -e '.[server]'
-export OSBI_CONFIG_FILE=/path/to/private/runtime.yaml
-.venv/bin/python -m wiseflow_server --host 127.0.0.1 --port 8078
-```
-
-Prepare the private configuration from
-[`server/config/example/runtime.yaml`](server/config/example/runtime.yaml),
-setting model credentials, stores/schema/seed paths, channels, authentication and
-batch timing for your deployment. Resolve paths for the private config location.
-Use an HTTPS reverse proxy for remote client access; the application binds to
-loopback by default. Server-only installation needs no Node/browser or agent host.
-
-Supabase-managed authentication maps a key to its net and node; revocation,
-expiry and net enablement are checked on authenticated requests. See
-[current v4 deployment](docs/supabase-v4-deployment.md) for configuration and
-operational job monitoring. Deployment-specific schemas, seeds, credentials and
-state stay outside the public checkout. Back up state while the service is stopped.
-Do not use the retired `osbi_server` CLI, 8780 instructions or old info/routing models.
-
-Every submitted link requires a client-assigned `content`, `unknown` or
-`navigation` role. The server prioritizes eligible article links and caps
-navigation, without weakening the body date gate. See
-[link selection](docs/link-selection.md) and [the HTTP contract](docs/client-server-contract.md).
-
-## CLI and Optional Agent Integration
-
-With the client backend running:
-
-```bash
-.venv/bin/osbi-client status
-.venv/bin/osbi-client run source-1
-.venv/bin/osbi-client runs
-.venv/bin/osbi-client channels
-.venv/bin/osbi-client query economy ENTITY_NAME
-```
-
-DeepSeek Harness has a management/query adapter:
-
-```bash
-bash client/scripts/install.sh --agent dsh
-# In another terminal after starting the backend:
-bash client/scripts/deepseek-harness/run.sh
-```
-
-The DSH host downloads only on first explicit launch. Other agent-host adapter
-directories are placeholders. Dashboard, CLI and MCP share one persistent backend
-and browser installation. Agent credentials, the OSBI customer key and model
-provider keys are separate settings.
-
-## Directory Structure
-
-```text
-server/wiseflow_server/    Active v4 server
-server/config/example/    Public bootstrap configuration
-server/deploy/            Deployment/monitoring SQL and templates
-client/backend/           Python client and managed browser
-client/scripts/           Installer, runtime helpers and host adapters
-client/skills/            Shared management/query skills
-contracts/                Shared transport and utility library
-docs/                     Current usage and protocol documentation
-WX_CONTAINER/             Templates for the optional private WeChat module
-```
+Tell us about your departments, information sources and intended downstream
+tasks. We can discuss deployment architecture, department/node access, domain
+ontology configuration, collection workflows and integration with your enterprise
+applications or agent frameworks.
 
 ## Content Storage, Intellectual Property and Responsibility
 
@@ -209,13 +193,14 @@ server/model locations and configuring access, retention, deletion and backups.
 This notice supplements the existing [LICENSE](LICENSE); it does not replace its
 terms or exclude responsibilities that applicable law does not permit to be excluded.
 
+
 ## Documentation
 
 - [Client deployment and user manual — English](client/README.md)
 - [Client 部署与使用手册 — 简体中文](client/README.zh-CN.md)
+- [Shared server](server/README.md)
 - [Installation and operation](docs/running.md)
-- [v4 authentication and operations](docs/supabase-v4-deployment.md)
+- [Authentication and deployment](docs/supabase-v4-deployment.md)
 - [Client/server HTTP contract](docs/client-server-contract.md)
 - [Local report tasks](docs/downstream-tasks.md)
-- [Link roles and selection](docs/link-selection.md)
-- [Shared contracts](contracts/README.md)
+- [Query skill for agents](client/skills/osbi-query/SKILL.md)

@@ -435,8 +435,8 @@ export OSBI_MODEL_TIMEOUT_SECONDS=300
 | --- | --- |
 | `OSBI_REPORT_LLM_TIMEOUT_SECONDS` | 报告模型的全部阶段。 |
 | `OSBI_JEV_TIMEOUT_SECONDS` | Jev 判定请求。 |
-| `OSBI_VISION_TIMEOUT_SECONDS` | 每个视觉模型的调用及重试，也作为整页预算的环境变量备选值。 |
-| `OSBI_VISION_PAGE_TIMEOUT_SECONDS` | 单页图片识别的总等待预算，默认 300。 |
+| `OSBI_VISION_TIMEOUT_SECONDS` | 每个视觉模型的调用及重试。 |
+| `OSBI_VISION_PAGE_TIMEOUT_SECONDS` | 可选的单页图片识别总等待预算，仅在显式设置时生效。 |
 | `OSBI_SERVER_READ_TIMEOUT_SECONDS` | 共享服务响应读取，包括材料筛选。 |
 | `OSBI_SELECTION_READ_TIMEOUT_SECONDS` | 仅材料筛选读取，优先于通用共享服务读取变量。 |
 | `OSBI_LOCAL_API_TIMEOUT_SECONDS` | CLI/MCP 等待本地后台；Agent／CLI 进程也需要设置该变量。 |
@@ -449,6 +449,16 @@ export OSBI_MODEL_TIMEOUT_SECONDS=300
 
 HTTPX 超时限制单次网络等待，不是整份报告的总时长。视觉模型和 Server 模型还具有
 单模型调用的总期限；排队、多批次和备用模型会增加整体运行时间。
+
+图片识别默认不设额外的整页期限，让排队图片和备用模型完成各自有时间限制的识别。
+如需单独限制整页总等待时间，可设置 `OSBI_VISION_PAGE_TIMEOUT_SECONDS`。
+整页超时后，会先取消未完成的识别请求，再提交已获取的页面文字。
+取消采集任务时，也会停止该任务的图片识别请求。
+
+图片替代文字足够，或非链接图片所在段落超过 150 字时，会按采集规则视为已有文字足够，
+跳过识别并显示普通信息提示。未启用图片识别也使用普通信息提示；
+已启用但识别未全部完成时仍显示警告。模型或请求错误可继续尝试其他已配置模型；
+明确的无效图片错误会停止备用链。
 
 ### 周报主题选材
 

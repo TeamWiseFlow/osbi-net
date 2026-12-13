@@ -223,7 +223,9 @@ reads and CLI/MCP local API calls. Component overrides take precedence:
 `OSBI_VISION_TIMEOUT_SECONDS`, `OSBI_VISION_PAGE_TIMEOUT_SECONDS`,
 `OSBI_SERVER_READ_TIMEOUT_SECONDS`, `OSBI_SELECTION_READ_TIMEOUT_SECONDS`, and
 `OSBI_LOCAL_API_TIMEOUT_SECONDS`. The selection-read override wins over the
-server-read override; the page override wins over the vision override. Values
+server-read override. The page budget applies only when explicitly set and is
+independent of model waits; otherwise queued images and fallback models can
+complete their bounded attempts. Values
 must be positive finite seconds; blank values are ignored and invalid nonblank
 values rejected. Overrides do not rewrite saved settings. The Server uses
 `WISEFLOW_LLM_TIMEOUT` ahead of the common variable. Set CLI/MCP variables in that
