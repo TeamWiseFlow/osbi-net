@@ -427,6 +427,15 @@ blank `fromDate` automatically tries one-, two-, then three-day lookbacks from
 output limit qualifies after filtering and deduplication. Use available candidates
 after the third window. Dates are inclusive; explicit `fromDate` stays fixed.
 `boardWindows` in results/logs records actual ranges and candidate/target counts.
+TopNews removes previously reported stories before pool limits and widening.
+Its permanent local database history is shared across this client's profiles and
+boards, never across clients. A successfully saved daily TXT counts as coverage,
+including `send:false`/dry-run or failed delivery. Candidate-only selection does
+not consume stories. Existing daily TXT files are imported automatically; deleting
+outputs or resetting publisher penalties does not clear history. Source URLs and
+merged duplicates match without expiry; titles and specific event names also
+match on the same publication day. `topnewsHistory` returns recorded/imported
+item counts. The Do you Know send ledger remains separate.
 Weeklyreport defaults to seven days before today→today.
 `useLlm` defaults true; Weeklyreport `sendFile` overrides file delivery for that
 run. TopNews also accepts `topN`, `recordPenalty`, `didYouKnow`. Do not invent

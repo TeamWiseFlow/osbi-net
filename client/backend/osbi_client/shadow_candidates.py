@@ -221,9 +221,9 @@ def dedupe_events(items: list, title_threshold: int = 90) -> list:
                 if item.get('publisher')})
             urls = list(representative.get('duplicateUrls', []))
             for item in duplicates:
-                url = item.get('url', '')
-                if url and url not in urls:
-                    urls.append(url)
+                for url in [item.get('url', ''), *(item.get('duplicateUrls') or [])]:
+                    if url and url not in urls:
+                        urls.append(url)
             representative['duplicateCount'] = (
                 representative.get('duplicateCount', 0) + len(duplicates))
             representative['duplicateUrls'] = urls
@@ -271,7 +271,8 @@ def topnews_candidates(services, *, from_date: str, to_date: str,
                        boards=None, per_board: int | dict[str, int] = 3,
                        exclude_quality=None, dedupe_threshold: int = 90,
                        publisher_penalties: dict | None = None,
-                       board_views: dict | None = None) -> dict:
+                       board_views: dict | None = None,
+                       reported_history=None) -> dict:
     """Build editorial pools with limits independent of the boards' output caps."""
     boards = boards or SECTIONS
     views = board_views or {}
@@ -288,6 +289,8 @@ def topnews_candidates(services, *, from_date: str, to_date: str,
             with_relations=True)
         items = dedupe_articles(raw['items'], threshold=dedupe_threshold)
         items = dedupe_events(items)
+        if reported_history is not None:
+            items = [item for item in items if not reported_history.contains(item)]
         for item in items:
             item['leaderText'] = _item_raw_text(service.snapshot, item)
             item['publisherKey'] = publisher_key(

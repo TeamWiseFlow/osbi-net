@@ -212,7 +212,12 @@ def evidence_candidates(snapshot, from_date, to_date):
 
 
 async def select_topnews(daemon, channel, request):
+    from pathlib import Path
+    from .topnews_history import TopNewsHistory
+
     _, board, intent = resolve_board(daemon.state.config(), request.profile, "topnews", request.board, channel)
+    history = TopNewsHistory(daemon.state)
+    history.seed_from_outputs(Path(daemon.data_dir) / 'reports')
     snapshot = await load_snapshot(daemon, channel, from_date=request.fromDate, to_date=request.toDate,
         entity_uris=request.candidateUris, text=board.query.text,
         content_types=board.query.contentTypes,
@@ -220,6 +225,13 @@ async def select_topnews(daemon, channel, request):
         territory_mode=request.territoryMode or board.query.territoryMode,
         source_scope=request.sourceScope or board.sourceScope, intent=intent,
         apply_decisions=board.localRules.jev != 'off')
+    unreported = {}
+    for aid, item in snapshot.articles.items():
+        covered_item = dict(item, keyEntities=[snapshot.nodes[uri]
+                            for uri in item.get('nodeUris', []) if uri in snapshot.nodes])
+        if not history.contains(covered_item):
+            unreported[aid] = item
+    snapshot.articles = unreported
     rows = (action_candidates(snapshot, request.fromDate, request.toDate, request.minEdges or board.minEdges, set(request.candidateUris))
             if board.selector in {"action", "policy-actions"} else evidence_candidates(snapshot, request.fromDate, request.toDate))
     selected, _ = select_hotspots(rows, snapshot.articles, [], request.topN or board.topN)

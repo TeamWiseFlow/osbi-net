@@ -515,6 +515,16 @@ board, **Exclude articles without graph relations** controls
 target-leader exception. The minimum relationship-edge setting belongs to
 weekly action selection and is not displayed for TopNews.
 
+TopNews keeps a permanent coverage history in this client's local database,
+shared by its report profiles and boards. Successfully saved daily output counts
+as reported, including dry runs or failed delivery; merely querying/selecting
+candidates does not. Covered articles are removed before pool limits and automatic
+widening. Matching uses canonical source URLs (including merged duplicate URLs),
+article IDs, and normalized titles or specific event names on the same publication
+date. Existing daily TXT outputs are imported automatically on upgrade. Deleting
+output files or resetting publisher penalties does not clear coverage. This history
+is never uploaded: reporting on client A does not affect client B.
+
 Choose **TopNews** or **Weekly Report** on the Tasks page. Add boards directly;
 there is no shared-section setup step. Each board groups **Material selection**,
 **Output requirements** and collapsed **Advanced settings**. The latter holds

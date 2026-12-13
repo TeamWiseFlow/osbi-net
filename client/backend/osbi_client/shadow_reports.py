@@ -18,6 +18,7 @@ send, exactly like production.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 import json
@@ -40,7 +41,8 @@ from .shadow_push import deliver_targets
 from .shadow_relations import build_relation_dossier
 from .shadow_snapshot import SnapshotService, snapshot_from_evidence
 from .shadow_topnews import (CANDIDATE_POOL_MULTIPLIER, SUFFIX, WELCOME,
-                             format_push, select_topnews)
+                             format_push, push_items, select_topnews)
+from .topnews_history import TopNewsHistory
 from .shadow_weekly import write_weekly
 from .shadow_weekly_history import (load_prior_policies, load_shadow_priors,
                                     record_shadow_hotspots)
@@ -193,7 +195,8 @@ async def load_services(daemon, from_date: str, to_date: str, boards) -> dict:
 
 async def load_topnews_candidates(daemon, from_date: str, to_date: str, boards,
                                   *, auto_expand: bool, top_n: int | None,
-                                  publisher_penalties: dict) -> tuple[dict, dict, dict]:
+                                  publisher_penalties: dict,
+                                  reported_history=None) -> tuple[dict, dict, dict]:
     """Expand sparse boards independently before invoking their editors.
 
     Evidence dates have calendar-day precision. Automatic runs try one, two
@@ -210,7 +213,8 @@ async def load_topnews_candidates(daemon, from_date: str, to_date: str, boards,
             pool = topnews_candidates(
                 loaded, from_date=start, to_date=to_date, boards=[board.title],
                 per_board=target, board_views={board.title: board},
-                publisher_penalties=publisher_penalties)
+                publisher_penalties=publisher_penalties,
+                reported_history=reported_history)
             count = len(pool['boards'][board.title])
             # Keep usable earlier candidates if a wider query degrades.
             if board.title not in pools or count >= windows[board.title]['candidateCount']:
@@ -298,6 +302,21 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
                       record_penalty: bool = True,
                       use_llm: bool = True, did_you_know: bool = True,
                       send: bool | None = None, window: str | None = None) -> dict:
+    """Serialize manual and scheduled runs across this client's profiles."""
+    lock = getattr(daemon, '_topnews_lock', None)
+    if lock is None:
+        lock = daemon._topnews_lock = asyncio.Lock()
+    async with lock:
+        return await _run_topnews(
+            daemon, from_date=from_date, to_date=to_date, top_n=top_n,
+            profile=profile, record_penalty=record_penalty, use_llm=use_llm,
+            did_you_know=did_you_know, send=send, window=window)
+
+
+async def _run_topnews(daemon, *, from_date: str, to_date: str,
+                       top_n: int | None, profile: str, record_penalty: bool,
+                       use_llm: bool, did_you_know: bool,
+                       send: bool | None, window: str | None) -> dict:
     current = date.today()
     today = current.isoformat()
     auto_expand = not from_date
@@ -310,13 +329,15 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
     profile_config, task = _profile_task(config, profile, 'topnews')
     boards = board_views(config, profile, 'topnews')
     directory = reports_dir(daemon)
+    history = TopNewsHistory(daemon.state)
+    imported = history.seed_from_outputs(directory)
     ledger = PublisherPenaltyLedger(directory / 'publisher_penalty.json').load()
     if not ledger.updated_date:
         ledger.seed_from_outputs(before_date=today)
     ledger.advance_to_before(today)
     services, candidates, board_windows = await load_topnews_candidates(
         daemon, from_date, to_date, boards, auto_expand=auto_expand,
-        top_n=top_n, publisher_penalties=ledger.penalties())
+        top_n=top_n, publisher_penalties=ledger.penalties(), reported_history=history)
     from_date = candidates['fromDate']
     llm = ReportLlm.from_config(config) if use_llm else None
     fact_ledger = FactLedger(directory / FACT_LEDGER_FILENAME)
@@ -327,7 +348,7 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
                                   candidate_pool=candidates,
                                   did_you_know=did_you_know,
                                   fact_ledger=fact_ledger)
-    selected = result.get('selected') or []
+    selected = push_items(result.get('selected') or [])
     push = format_push(selected, date=today,
                        welcome=config.nodeRules.topnewsShout or WELCOME,
                        suffix=config.nodeRules.topnewsSuffix or SUFFIX,
@@ -335,6 +356,9 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
     path = ''
     if push:
         path = _save_text(directory / TOPNEWS_FILENAME.format(date=today), push)
+        # Saved output counts as coverage even when delivery is disabled/fails.
+        # Record before awaiting delivery so another run cannot reuse the story.
+        history.mark(selected, reported_date=today)
     delivery = await _deliver(profile_config, task, push, send=send)
     send_enabled = not delivery.get('dryRun')
     fact = result.get('didYouKnow')
@@ -360,6 +384,7 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
                 boardSources=result.get('boardSources', {}),
                 boardWindows=board_windows,
                 selectedCount=len(selected),
+                topnewsHistory=dict(recordedCount=len(selected), importedCount=imported),
                 boardsWithItems=boards_with_items,
                 omittedBoards=[b for b in [view.title for view in boards]
                                if b not in boards_with_items],

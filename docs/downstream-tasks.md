@@ -75,6 +75,19 @@ available candidates. Evidence uses inclusive calendar dates, not timestamps.
 An explicit `fromDate` keeps its range fixed. Results and run logs expose
 `boardWindows` with each board's actual range, `candidateCount` and `targetCount`.
 
+TopNews coverage is durable in the local client database and shared across its
+profiles/boards, with no server writes or cross-client exclusion. A successfully
+saved daily TXT counts as reported even in dry-run mode or if delivery fails.
+Candidate-only API/CLI/MCP selection does not record coverage, but filters existing
+coverage. Canonical source URLs and merged duplicate URLs remain excluded without
+expiry; article IDs and same-publication-day normalized titles/specific event names
+also match. Filter before candidate limits and lookback counts. Import existing
+`reports/topnews_graph_*.txt` files automatically; old files without publication
+dates still supply URL history. History survives output deletion/overwrite and
+publisher-penalty resets. Manual and scheduled TopNews generation is serialized
+within the client daemon. Results expose `topnewsHistory.recordedCount` and
+`importedCount`; the fact-slot send ledger remains separate.
+
 Models write sections, analysis and digest. Source evidence and configured report
 copy are not translated by changing dashboard language.
 

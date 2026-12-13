@@ -156,6 +156,13 @@ recording, or leave it unrecorded and explain the mismatch. TopNews does not con
 weekly coverage. These tools do not generate DOCX, schedule or deliver reports;
 report completion and provider delivery are separate facts.
 
+TopNews selection excludes this client's permanent TopNews coverage, shared across
+its profiles/boards. It does not record returned candidates. Full backend generation
+records successfully saved daily TXT output even when delivery is disabled or fails,
+and imports retained historical daily files. That history stays local: another
+client can still use the same articles. There is no TopNews recording tool for
+agent-written artifacts; do not claim those are automatically remembered.
+
 Full generation uses authenticated local `POST /api/topnews/run` and
 `POST /api/weekly/run`, followed by `/api/reports/jobs/{jobId}`. Use `osbi-manage`
 for those operations and their `send`/dry-run settings. Generation uses separate

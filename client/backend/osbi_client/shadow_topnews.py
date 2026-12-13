@@ -133,25 +133,35 @@ async def _select_fact(llm: ReportLlm | None, *, candidates: list,
     return candidates[index - 1] if index else candidates[0]
 
 
+def push_items(selected: list) -> list:
+    """Return the stories actually rendered under the per-board publisher cap."""
+    seen = set()
+    visible = []
+    for item in selected:
+        board = item.get('section') or (item.get('boards') or ['资讯'])[0]
+        if 'mp.weixin.qq.com' in (item.get('url') or '') and item.get('publisher'):
+            key = (board, item['publisher'])
+            if key in seen:
+                continue
+            seen.add(key)
+        visible.append(item)
+    return visible
+
+
 def format_push(selected: list, *, date: str, welcome: str, suffix: str,
                 extra: str = '') -> str:
     """Exactly the traditional topnews group message shape (no graph labels)."""
     groups = OrderedDict()
-    for item in selected:
+    for item in push_items(selected):
         board = item.get('section') or (item.get('boards') or ['资讯'])[0]
         groups.setdefault(board, []).append(item)
     sections = []
     for board, items in groups.items():
-        seen_publishers = set()
         lines = [f'#{board}']
         for item in items:
             url = item.get('url') or ''
             publisher = item.get('publisher') or ''
             published = item.get('publishedDate') or ''
-            if 'mp.weixin.qq.com' in url and publisher:
-                if publisher in seen_publishers:
-                    continue
-                seen_publishers.add(publisher)
             title = strip_publish_date_suffix(item.get('title', ''))
             prefix = f'//{publisher} {published}// ' if ('mp.weixin.qq.com' in url and (publisher or published)) else ''
             lines.append(f'{prefix}{title}\n{url}')

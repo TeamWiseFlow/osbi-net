@@ -64,6 +64,8 @@ class State(Database):
         CREATE TABLE IF NOT EXISTS source_time_schedules(source_id TEXT PRIMARY KEY,next_at REAL NOT NULL,signature TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS domain_cooldowns(domain TEXT PRIMARY KEY,next_at REAL NOT NULL,strikes INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS report_schedules(profile TEXT NOT NULL,task TEXT NOT NULL,next_at REAL NOT NULL,PRIMARY KEY(profile,task));
+        CREATE TABLE IF NOT EXISTS topnews_history(key TEXT PRIMARY KEY,reported_date TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS topnews_history_imports(name TEXT PRIMARY KEY,modified_ns INTEGER NOT NULL,size INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS weekly_hotspots (
           customer TEXT NOT NULL,channel TEXT NOT NULL,profile TEXT NOT NULL,
           week_end TEXT NOT NULL,board TEXT NOT NULL,uri TEXT NOT NULL,name TEXT NOT NULL,
