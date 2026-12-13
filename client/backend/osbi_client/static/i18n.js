@@ -435,7 +435,7 @@
   "candidates and editing": "候选与编辑",
   "Generation failed": "生成失败",
   "Outputs": "任务产出",
-  "Per-board candidate pools with title/event deduplication, locality and quality filters, publisher penalties and local-model editing. Default window: yesterday through today.": "按板块建立候选池，进行标题／事件去重、属地与质量过滤、发布者惩罚和模型编辑；默认窗口为昨日至今。",
+  "Leave the start date blank to try one-, two-, then three-day lookbacks until each board has twice its output limit in candidates. Enter a start date to use a fixed window.": "开始日期留空时，各板块依次回看 1、2、3 天，候选达到输出上限的 2 倍即停止。填写开始日期则使用固定范围。",
   "Generate TopNews": "生成 TopNews",
   "Action networks, policy chains and economic evidence with cross-week deduplication. Local models write sections, analysis and digest. Default: the last eight calendar dates (seven-day lookback).": "行动热点网络广度 + 政策链 + 经济兜底选材，跨周覆盖去重；本地模型撰写板块与综合研判/导读；默认近 8 个日历日（对齐生产影子 7 天 lookback）。",
   "Generate Weeklyreport": "生成 Weeklyreport",

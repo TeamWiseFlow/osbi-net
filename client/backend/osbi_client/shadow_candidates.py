@@ -284,7 +284,8 @@ def topnews_candidates(services, *, from_date: str, to_date: str,
         rules = view.localRules if view else None
         raw = service.list_articles(
             from_date=from_date, to_date=to_date, boards=[board],
-            exclude_quality=[], limit=80, with_relations=True)
+            exclude_quality=[], limit=max(80, len(service.snapshot.articles)),
+            with_relations=True)
         items = dedupe_articles(raw['items'], threshold=dedupe_threshold)
         items = dedupe_events(items)
         for item in items:

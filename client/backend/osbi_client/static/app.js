@@ -886,7 +886,7 @@ async function reportsPage(version) {
   }
   root.replaceChildren(heading(t("Outputs"), ""),
     el("div", { class: "report-grid" },
-      reportCard("topnews", t("TopNews · Daily brief"), t("Per-board candidate pools with title/event deduplication, locality and quality filters, publisher penalties and local-model editing. Default window: yesterday through today."), localDate(-1), localDate(), t("Generate TopNews")),
+      reportCard("topnews", t("TopNews · Daily brief"), t("Leave the start date blank to try one-, two-, then three-day lookbacks until each board has twice its output limit in candidates. Enter a start date to use a fixed window."), "", localDate(), t("Generate TopNews")),
       reportCard("weekly", t("Weekly Report"), t("Action networks, policy chains and economic evidence with cross-week deduplication. Local models write sections, analysis and digest. Default: the last eight calendar dates (seven-day lookback)."), localDate(-7), localDate(), t("Generate Weeklyreport"))),
     el("section", { class: "card form-card" }, titlebar(t("Delivery targets"), [addTargetSave]),
       el("div", { class: "form-body" }, targetList)),

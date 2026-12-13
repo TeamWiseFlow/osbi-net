@@ -478,7 +478,11 @@ In **Tasks**, each report profile has:
 
 TopNews treats each board's item count as an output ceiling. The editor receives
 up to twice that count after filtering and deduplication; it may choose
-fewer items or return an empty `<links></links>` selection. Model failures or
+fewer items or return an empty `<links></links>` selection. With no start date,
+each board first looks back one day from the end date, then two and three days
+if fewer than twice its output limit qualify. It stops widening once that target
+is met, and uses the available candidates after the third attempt. All filters
+and deduplication still apply. Model failures or
 invalid replies still use deterministic fallback selection. In each TopNews
 board, **Exclude articles without graph relations** controls
 `excludeZeroRelation` (default `true`); turn it off to admit articles marked
@@ -591,7 +595,12 @@ bold styling. **Analytical prose** retains paragraph-based writing. Custom promp
 still replace the built-in writer prompt; the writer may decline a topic rather
 than invent a lesson. Only written boards enter the combined stage and coverage ledger.
 
-TopNews defaults to yesterday through today; Weeklyreport defaults to a seven-day
+TopNews defaults to an automatic one-/two-/three-day lookback through the end date
+(today when omitted). Evidence has calendar-date precision, so both boundary
+dates are included. In **Outputs**, leave the TopNews start date blank for this
+automatic window, or enter a start date to keep the date range fixed.
+Run results and logs include each board's actual `boardWindows` with candidate
+and target counts. Weeklyreport defaults to a seven-day
 lookback through today (eight calendar dates). Manual runs with a window in
 **Outputs** use those explicit dates; **Run manually** in Tasks uses backend defaults.
 Schedules require the backend to remain running and use their configured timezone.

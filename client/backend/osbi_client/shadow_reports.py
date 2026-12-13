@@ -33,12 +33,14 @@ from .report_docx import md_to_docx
 from .server_client import ServerError, request
 from .report_settings import DEFAULT_DOCX_FILENAME, board_views
 from .report_topics import matching_terms
+from .shadow_candidates import topnews_candidates
 from .shadow_facts import FactLedger
 from .shadow_llm import ReportLlm
 from .shadow_push import deliver_targets
 from .shadow_relations import build_relation_dossier
 from .shadow_snapshot import SnapshotService, snapshot_from_evidence
-from .shadow_topnews import SUFFIX, WELCOME, format_push, select_topnews
+from .shadow_topnews import (CANDIDATE_POOL_MULTIPLIER, SUFFIX, WELCOME,
+                             format_push, select_topnews)
 from .shadow_weekly import write_weekly
 from .shadow_weekly_history import (load_prior_policies, load_shadow_priors,
                                     record_shadow_hotspots)
@@ -189,6 +191,45 @@ async def load_services(daemon, from_date: str, to_date: str, boards) -> dict:
     return services
 
 
+async def load_topnews_candidates(daemon, from_date: str, to_date: str, boards,
+                                  *, auto_expand: bool, top_n: int | None,
+                                  publisher_penalties: dict) -> tuple[dict, dict, dict]:
+    """Expand sparse boards independently before invoking their editors.
+
+    Evidence dates have calendar-day precision. Automatic runs try one, two
+    and three days before the end date; an explicit start date stays fixed.
+    """
+    starts = ([from_date] if not auto_expand else [
+        (date.fromisoformat(to_date) - timedelta(days=days)).isoformat()
+        for days in (1, 2, 3)])
+    services, pools, windows = {}, {}, {}
+    for board in boards:
+        target = (top_n or board.topN) * CANDIDATE_POOL_MULTIPLIER
+        for start in starts:
+            loaded = await load_services(daemon, start, to_date, [board])
+            pool = topnews_candidates(
+                loaded, from_date=start, to_date=to_date, boards=[board.title],
+                per_board=target, board_views={board.title: board},
+                publisher_penalties=publisher_penalties)
+            count = len(pool['boards'][board.title])
+            # Keep usable earlier candidates if a wider query degrades.
+            if board.title not in pools or count >= windows[board.title]['candidateCount']:
+                services.update(loaded)
+                pools[board.title] = pool
+                windows[board.title] = dict(fromDate=start, toDate=to_date,
+                                            candidateCount=count, targetCount=target)
+            if count >= target:
+                break
+    candidates = dict(
+        fromDate=min(window['fromDate'] for window in windows.values()),
+        toDate=to_date,
+        boards={board.title: pools[board.title]['boards'][board.title] for board in boards},
+        candidatePublishers=sorted({publisher for pool in pools.values()
+                                    for publisher in pool['candidatePublishers']}),
+        snapshots={title: service.snapshot.stats for title, service in services.items()})
+    return services, candidates, windows
+
+
 def _save_text(path: Path, text: str) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding='utf-8')
@@ -259,8 +300,9 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
                       send: bool | None = None, window: str | None = None) -> dict:
     current = date.today()
     today = current.isoformat()
-    from_date = from_date or (current - timedelta(days=1)).isoformat()
+    auto_expand = not from_date
     to_date = to_date or today
+    from_date = from_date or (date.fromisoformat(to_date) - timedelta(days=1)).isoformat()
     if top_n is not None and not (1 <= top_n <= 20):
         raise ValueError('topN 必须在 1-20 之间')
     config = daemon.state.config()
@@ -272,13 +314,17 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
     if not ledger.updated_date:
         ledger.seed_from_outputs(before_date=today)
     ledger.advance_to_before(today)
-    services = await load_services(daemon, from_date, to_date, boards)
+    services, candidates, board_windows = await load_topnews_candidates(
+        daemon, from_date, to_date, boards, auto_expand=auto_expand,
+        top_n=top_n, publisher_penalties=ledger.penalties())
+    from_date = candidates['fromDate']
     llm = ReportLlm.from_config(config) if use_llm else None
     fact_ledger = FactLedger(directory / FACT_LEDGER_FILENAME)
     result = await select_topnews(services, from_date=from_date, to_date=to_date,
                                   top_n=top_n, boards=boards,
                                   task_prompt=task.prompt, llm=llm,
                                   publisher_penalties=ledger.penalties(),
+                                  candidate_pool=candidates,
                                   did_you_know=did_you_know,
                                   fact_ledger=fact_ledger)
     selected = result.get('selected') or []
@@ -307,10 +353,12 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
                 today, len(selected), result.get('source'), bool(fact))
     daemon.state.event('report_topnews',
                        f'TopNews 已生成：{len(selected)} 条（{result.get("source")}）',
-                       details=dict(path=path, date=today))
+                       details=dict(path=path, date=today, fromDate=from_date,
+                                    toDate=to_date, boardWindows=board_windows))
     return dict(kind='topnews', date=today, fromDate=from_date, toDate=to_date,
                 path=path, content=push, source=result.get('source'),
                 boardSources=result.get('boardSources', {}),
+                boardWindows=board_windows,
                 selectedCount=len(selected),
                 boardsWithItems=boards_with_items,
                 omittedBoards=[b for b in [view.title for view in boards]

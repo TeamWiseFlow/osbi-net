@@ -419,8 +419,13 @@ job = asyncio.run(call_local(
 
 Use actual state/URL/profile/dates. `call_local` handles the token/write header.
 `send:false` explicitly generates without delivery; omitted `send` uses task
-`dryRun`, and `send:true` overrides it for real delivery. Omitted dates use
-yesterday→today for TopNews or seven days before today→today for Weeklyreport.
+`dryRun`, and `send:true` overrides it for real delivery. For TopNews, omitted or
+blank `fromDate` automatically tries one-, two-, then three-day lookbacks from
+`toDate` (today when omitted), independently per board until twice its effective
+output limit qualifies after filtering and deduplication. Use available candidates
+after the third window. Dates are inclusive; explicit `fromDate` stays fixed.
+`boardWindows` in results/logs records actual ranges and candidate/target counts.
+Weeklyreport defaults to seven days before today→today.
 `useLlm` defaults true; Weeklyreport `sendFile` overrides file delivery for that
 run. TopNews also accepts `topN`, `recordPenalty`, `didYouKnow`. Do not invent
 CLI/MCP generation tools.

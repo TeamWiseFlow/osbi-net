@@ -40,7 +40,7 @@ DANGJIAN_LOCALITY_RULES = (
 )
 SYSTEM_PROMPT = (
     "You are an editor preparing a daily brief for local government staff. The <markdown> "
-    "contains ontology-graph candidates for the '{board}' section over the last 24 hours. "
+    "contains ontology-graph candidates for the '{board}' section in the queried date window. "
     "Each candidate starts with a citation tag such as [1] and includes title, link, source and "
     "extracted graph relations. Choose the {top_n} most newsworthy and useful items; return fewer "
     "when fewer qualify. Prefer policy developments, practical experience and social-governance "
@@ -221,6 +221,7 @@ async def select_topnews(services, *, from_date: str, to_date: str,
                          top_n: int | None = None, boards=None,
                          task_prompt: str = '', llm: ReportLlm | None = None,
                          publisher_penalties: dict | None = None,
+                         candidate_pool: dict | None = None,
                          did_you_know: bool = False,
                          fact_ledger: FactLedger | None = None) -> dict:
     """Candidate pool -> per-board editor -> selected items with evidence."""
@@ -229,7 +230,7 @@ async def select_topnews(services, *, from_date: str, to_date: str,
     pool = ({name: (top_n or view.topN) * CANDIDATE_POOL_MULTIPLIER
              for name, view in views.items()} if views
             else (top_n or 3) * CANDIDATE_POOL_MULTIPLIER)
-    candidates = topnews_candidates(
+    candidates = candidate_pool if candidate_pool is not None else topnews_candidates(
         services, from_date=from_date, to_date=to_date, boards=names,
         per_board=pool, board_views=views,
         publisher_penalties=publisher_penalties)

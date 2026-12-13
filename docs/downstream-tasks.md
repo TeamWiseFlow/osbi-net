@@ -67,6 +67,14 @@ invalid replies/model failures retain deterministic fallback. Per-board
 false; other quality gates and the existing target-leader exception remain.
 Board `purpose` reaches the editor as selection intent.
 
+When `fromDate` is omitted or blank, each board independently tries one-, two-,
+then three-day lookbacks ending at `toDate` (today when omitted). Widen only
+while its filtered, deduplicated pool has fewer than twice the effective output
+limit, including a run-level `topN` override. After the third window, use the
+available candidates. Evidence uses inclusive calendar dates, not timestamps.
+An explicit `fromDate` keeps its range fixed. Results and run logs expose
+`boardWindows` with each board's actual range, `candidateCount` and `targetCount`.
+
 Models write sections, analysis and digest. Source evidence and configured report
 copy are not translated by changing dashboard language.
 
@@ -113,8 +121,9 @@ hits and rejection counts for configured boards.
 
 ## Manual and Scheduled Runs
 
-Use Outputs for explicit date windows and recent run logs. Task-level manual
-buttons use the default windows: yesterday→today for TopNews, and seven days
+Use Outputs for date windows and recent run logs. Leave the TopNews start date
+blank for automatic widening or fill it in for a fixed window. Task-level manual
+buttons use the default windows: automatic widening for TopNews, and seven days
 before today→today for Weeklyreport. Enabled report schedules run in the local
 backend's configured task timezone. Source capture schedules are independent:
 collect evidence in advance and account for the server's ontology batch timing.
