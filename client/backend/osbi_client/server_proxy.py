@@ -6,21 +6,29 @@ channel-scoped (/v1/channels/{channel}/evidence). Viewer-shaped graph data is
 adapted to the local dashboard envelope.
 """
 import asyncio
+from contextlib import nullcontext
 from datetime import datetime
 import re
+from urllib.parse import parse_qs, urlencode
 
 from .server_client import ServerError, request as server_request
 
 CHANNEL_PATH = re.compile(r"channels/([a-z][a-z0-9_-]{0,63})/(graph|entities|query|evidence)")
 
 
-async def _channels(config, transport):
+async def _channels(config, transport, cache=None):
     result = await server_request(config, "GET", "/v1/channels", transport=transport)
-    return result.get("items") or []
+    items = result.get("items") or []
+    if cache is not None:
+        cache.save_catalogue(config, items)
+    return items
 
 
-async def _schema_for(config, channel, transport):
-    for item in await _channels(config, transport):
+async def _schema_for(config, channel, transport, cache=None):
+    items = cache.catalogue(config, fresh=True) if cache is not None else None
+    if items is None:
+        items = await _channels(config, transport, cache)
+    for item in items:
         if item.get("id") == channel:
             return item.get("schemaRef") or item.get("schema_ref") or channel
     raise ValueError(f"未知频道：{channel}")
@@ -78,18 +86,29 @@ def graph_envelope(graph, stats, batch):
 async def fetch(daemon, method, path, payload=None, query_string=""):
     config = daemon.state.config()
     transport = daemon.transport
+    cache = getattr(daemon, 'graph_cache', None)
+    cache_only = parse_qs(query_string).get('cacheOnly') == ['1']
     if path == "channels":
-        return {"items": await _channels(config, transport)}
+        if cache_only:
+            return {"items": (cache.catalogue(config) or []) if cache is not None else []}
+        return {"items": await _channels(config, transport, cache)}
     if path == "status":
         return await server_request(config, "GET", "/health", transport=transport)
     match = CHANNEL_PATH.fullmatch(path)
     if not match:
         raise ValueError("不支持的服务接口")
     channel, action = match.groups()
+    if action == 'graph' and cache_only:
+        # This path is deliberately local, so saved graphs can paint offline.
+        items = (cache.catalogue(config) or []) if cache is not None else []
+        item = next((item for item in items if item.get('id') == channel), None)
+        store = (item.get('schemaRef') or item.get('schema_ref') or channel) if item else None
+        graph = cache.get(config, store) if store is not None else None
+        return {**graph, 'cache': {'saved': True}} if graph is not None else None
     if action == "evidence":
         return await server_request(config, "POST", f"/v1/channels/{channel}/evidence",
                                     payload, transport=transport)
-    store = await _schema_for(config, channel, transport)
+    store = await _schema_for(config, channel, transport, cache)
     if action == "query":
         body = {"source": (payload or {}).get("source", ""), "target": (payload or {}).get("target"),
                 "maxHops": (payload or {}).get("depth", 1), "libraryId": store}
@@ -99,11 +118,25 @@ async def fetch(daemon, method, path, payload=None, query_string=""):
     if action == "entities":
         suffix = f"?{query_string}&libraryId={store}" if query_string else f"?libraryId={store}"
         return await server_request(config, "GET", "/v1/ontology/entities" + suffix, transport=transport)
-    graph, batch = await asyncio.gather(
-        server_request(config, "GET", f"/v1/ontology/graph?libraryId={store}", transport=transport),
-        _optional(config, f"/v1/ontology/batches/status?libraryId={store}", transport),
-    )
-    # Older servers need a separate stats read to supply schema labels.
-    stats = {} if graph.get("schemaId") else await _optional(
-        config, f"/v1/ontology/stats?libraryId={store}", transport)
-    return graph_envelope(graph, stats, batch)
+    async with cache.loading(config, store) if cache is not None else nullcontext():
+        saved = cache.get(config, store) if cache is not None else None
+        query = {'libraryId': store}
+        if saved and saved.get('revision'):
+            query['knownRevision'] = saved['revision']
+        graph, batch = await asyncio.gather(
+            server_request(config, "GET", '/v1/ontology/graph?' + urlencode(query), transport=transport),
+            _optional(config, f"/v1/ontology/batches/status?libraryId={store}", transport),
+        )
+        unchanged = bool(saved and saved.get('revision') and graph.get('notModified')
+                         and graph.get('revision') == saved['revision'])
+        if graph.get('notModified') and not unchanged:
+            raise ValueError('共享服务图谱版本响应无效，请重试')
+        if unchanged:
+            graph = saved
+        # Older servers need a separate stats read to supply schema labels.
+        stats = {} if graph.get("schemaId") else await _optional(
+            config, f"/v1/ontology/stats?libraryId={store}", transport)
+        result = graph_envelope(graph, stats, batch)
+        if cache is not None:
+            cache.put(config, store, result)
+        return {**result, 'cache': {'saved': False, 'unchanged': unchanged}}

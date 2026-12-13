@@ -45,6 +45,8 @@
   "↻ Refresh": "↻ 刷新",
   "Drag to pan · Scroll to zoom · Click for evidence": "拖动平移 · 滚轮缩放 · 点击查看证据",
   "Waiting to connect": "等待连接",
+  "Saved graph · checking for updates…": "已保存的图谱 · 正在检查更新…",
+  "Saved graph · could not check for updates": "已保存的图谱 · 暂时无法检查更新",
   "Entities and evidence": "实体与证据",
   "Select an entity": "选择一个实体",
   "Click a graph node to explore its relationships and original sources.": "点击图谱中的节点，查看它的关系和原文出处。",

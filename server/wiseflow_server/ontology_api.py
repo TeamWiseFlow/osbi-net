@@ -1,6 +1,7 @@
 """Private graph-owner operations. External clients use core.backend on 8077."""
 import asyncio
 from collections import Counter, defaultdict, deque
+import hashlib
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
@@ -132,8 +133,24 @@ def router_for(app):
     async def entity(uri: str = Query(min_length=1, max_length=500), libraryId: str | None = None):
         return query_graph(await normalized_data(libraryId), OntologyQuery(source=uri))
 
+    def graph_revision(library_id, limit):
+        service = current_service(app)
+        engine = engine_for(library_id)
+        store_revision = getattr(engine.store, 'revision', '')
+        queue_revision = getattr(service.queue, 'revision', '')
+        if not store_revision or not queue_revision:
+            return ''
+        # Authentication and net selection have already run in middleware.
+        identity = ('graph/v1', service.libraries.resolve(library_id), limit,
+                    engine.schema.fingerprint, store_revision, queue_revision)
+        return hashlib.sha256(repr(identity).encode()).hexdigest()
+
     @router.get('/graph')
-    async def graph(limit: int = Query(1000, ge=1, le=5000), libraryId: str | None = None):
+    async def graph(limit: int = Query(1000, ge=1, le=5000), libraryId: str | None = None,
+                    knownRevision: str = Query('', max_length=128)):
+        revision = graph_revision(libraryId, limit)
+        if revision and revision == knownRevision:
+            return dict(notModified=True, revision=revision)
         graph = await normalized_data(libraryId)
         schema = engine_for(libraryId).schema
         predicate_labels = {value['uri'].rsplit('#', 1)[-1].rsplit('/', 1)[-1]: label
@@ -141,7 +158,11 @@ def router_for(app):
         graph['nodes'].sort(key=lambda n: (-n['nblocks'], n['id']))
         selected = graph['nodes'][:limit]
         ids = {n['id'] for n in selected}
+        # A concurrent write must not certify a potentially mixed snapshot.
+        if revision != graph_revision(libraryId, limit):
+            revision = ''
         return dict(**{k: v for k, v in graph.items() if k not in {'nodes', 'edges'}},
+                    revision=revision,
                     schemaId=schema.fingerprint,
                     nodes=selected, edges=[dict(e, label=predicate_labels.get(e['pred'], e['pred']))
                                            for e in graph['edges'] if e['source'] in ids and e['target'] in ids],

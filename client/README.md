@@ -5,7 +5,8 @@ English | [简体中文](README.zh-CN.md)
 The client runs a persistent local backend, managed browser, dashboard, CLI and
 MCP interface. It collects sources and consumes shared evidence. The separate
 server owns relevance selection, channel definitions, ontology extraction and
-graph storage. The client does not keep a persistent graph replica.
+graph storage. The client keeps a bounded local cache of dashboard graph views;
+the server remains authoritative for graph data and queries.
 
 ## Install and Start
 
@@ -452,11 +453,25 @@ The source scope `all` includes authorized contributions from other nodes;
 `own` restricts evidence to this node's sources. Shared schema graphs are not
 per-channel ingestion counters. Evidence remains subject to server date gates.
 
-The graph page reads processing status in parallel with graph data. Updated
-servers include schema labels in the graph response, avoiding a separate full
-graph scan for display labels; older servers remain supported. Graphs with
-more than 300 nodes or 600 relationships show labels on hover to reduce drawing
-work, while keeping all returned nodes and relationships available.
+The graph page displays a saved local view first, then checks for updates in the
+background. Snapshots survive client restarts and are isolated by server URL,
+key and CA setting; channels sharing a schema reuse the same snapshot. The cache
+retains at most 24 views and 64 MiB, with a seven-day expiry since the last
+successful update. If the server is unreachable, the saved view remains visible
+with an update-failure notice.
+
+Updated servers return a graph revision. An unchanged revision skips full graph
+collection and download; a changed revision replaces the saved view, including
+entity changes and superseded facts. Server restarts also invalidate revisions.
+Older servers still work but return a full view on every check. This is version
+validation, not an incremental graph synchronization protocol. The initial load
+and changed graphs still require a full read, with the existing 1,000-node
+dashboard limit and partial-graph indication.
+
+Processing status is refreshed separately in parallel with the graph check.
+Schema labels in updated graph responses avoid an extra full scan for display
+labels. Node names and relationship labels are always shown, including on large
+graphs; ordinary transitions are disabled above 300 nodes or 600 relationships.
 
 ## Configure Reports
 

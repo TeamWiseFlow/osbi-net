@@ -68,16 +68,19 @@ async function graphPage(version) {
   const foot = el("div", { class: "graph-foot" }, el("span", {}, t("Drag to pan · Scroll to zoom · Click for evidence")), el("span", { id: "graph-freshness" }, t("Waiting to connect")));
   const details = el("aside", { class: "card detail" }, el("div", { class: "detail-label" }, t("Entities and evidence")), empty(t("Select an entity"), t("Click a graph node to explore its relationships and original sources.")));
   const target = el("input", { placeholder: t("Target entity name"), "aria-label": t("Path target entity") });
-  let channelId = "", selectedNode = null;
+  let channelId = "", libraryId = "", selectedNode = null, loadVersion = 0, paintedRevision = "";
   const pathButton = el("button", { class: "small", onclick: async () => {
     if (!selectedNode || !target.value.trim()) return toast(t("Select a starting entity, then enter a target"));
+    const queryVersion = loadVersion;
     try {
       const candidates = state.data.nodes.filter(n => n.name === target.value.trim());
       if (candidates.length !== 1) return toast(t("Target missing or ambiguous. Check the entity name."));
       const data = await remote(`channels/${channelId}/query`, { method: "POST", body: JSON.stringify({ source: selectedNode.id, target: candidates[0].id, depth: 4 }) });
+      if (version !== routeVersion || queryVersion !== loadVersion) return;
       if (!data.paths?.length) return toast(t("No supported relationship path found in this scope"));
       paint({ ...state.data, ...data });
-    } catch (e) { banner(e.message); }
+      paintedRevision = "";
+    } catch (e) { if (version === routeVersion && queryVersion === loadVersion) banner(e.message); }
   } }, t("Find path"));
   root.replaceChildren(heading(t("Intelligence graph"), t("Explore connections, with evidence behind every insight."), [refresh]), metric,
     el("div", { class: "graph-layout" }, el("section", { class: "card graph-card" }, titlebar(t("Shared knowledge network"), [el("div", { class: "graph-tools" }, select, search)]), stage,
@@ -103,36 +106,70 @@ async function graphPage(version) {
     state.chart.setOption({ tooltip: { renderMode: "richText", formatter: p => p.name }, animation: !dense, animationDuration: 400,
       series: [{ type: "graph", layout: "force", roam: true, draggable: true, force: { repulsion: 300, edgeLength: 110, gravity: .05 },
         data: data.nodes.map(n => ({ ...n, symbolSize: 22 + Math.min(n.blocks.length * 3, 18), itemStyle: { color: n.label.includes("人物") ? "#e4af6b" : n.label.includes("政策") ? "#7da7ca" : "#8c80d1" } })),
-        label: { show: !dense, position: "bottom", color: "#737c94", fontSize: 11 },
+        label: { show: true, position: "bottom", color: "#737c94", fontSize: 11 },
         links: data.edges, edgeSymbol: ["none", "arrow"], edgeSymbolSize: 5, lineStyle: { color: "#c8c6de", width: 1.1, curveness: .08 },
-        edgeLabel: { show: !dense, formatter: p => p.data.label, fontSize: 9, color: "#a0a5b7" }, emphasis: { focus: "adjacency", label: { show: true }, edgeLabel: { show: true }, lineStyle: { width: 2 } } }] });
+        edgeLabel: { show: true, formatter: p => p.data.label, fontSize: 9, color: "#a0a5b7" }, emphasis: { focus: "adjacency", label: { show: true }, edgeLabel: { show: true }, lineStyle: { width: 2 } } }] });
     state.chart.off("click"); state.chart.on("click", p => { if (p.dataType === "node") showNode(p.data); });
   }
+  function catalogue(items, preferred) {
+    select.replaceChildren(...items.map(c => el("option", { value: c.id }, c.title)));
+    select.value = items.some(c => c.id === preferred) ? preferred : items[0]?.id || "";
+    const item = items.find(c => c.id === select.value);
+    const library = item?.schemaRef || item?.schema_ref || select.value;
+    if (channelId !== select.value || libraryId !== library) {
+      channelId = select.value; libraryId = library;
+      state.data = null; selectedNode = null; paintedRevision = "";
+      state.chart?.clear(); metric.replaceChildren();
+      details.replaceChildren(empty(t("Select an entity"), t("Click a graph node to explore its relationships and original sources.")));
+      stage.querySelector(".empty")?.remove();
+      text($("#graph-freshness"), t("Waiting to connect"));
+    }
+    state.channels = items;
+  }
+  function display(data) {
+    state.data = data; banner("");
+    const pending = Object.entries(data.status.states || {}).filter(([k]) => !["succeeded", "failed"].includes(k)).reduce((s, [,v]) => s + v, 0);
+    const mode = data.status.processingMode === "batch" ? t("Scheduled batch") : t("Continuous background extraction");
+    metric.replaceChildren(stats([["◈", t("Entities"), data.nodes.length], ["↗", t("Relationships"), data.edges.length], ["◷", t("Pending tasks"), pending], ["≋", t("Processing mode"), mode, true]]));
+    text($("#graph-freshness"), data.truncated ? t("Partial graph shown") : i18n.join([t("Last completed · "), time(data.status.completedWatermark)], ""));
+    details.replaceChildren(el("div", { class: "detail-label" }, t("Channel information")), el("h3", {}, select.selectedOptions[0]?.textContent || channelId),
+      el("p", {}, data.status.graphAllowed ? t("The server is receiving and processing material in the background.") : t("Waiting for processing window {window} ({timezone})", { window: data.status.batchWindow, timezone: data.status.timezone })),
+      el("p", {}, t("Shared graph · Channels using the same schema show one graph. Counts are graph totals, not per-channel totals.")),
+      el("p", {}, "Schema · " + data.schemaId.slice(0, 12)), el("hr"), el("div", { class: "detail-label" }, t("Select an entity to see evidence")));
+    if (!data.revision || paintedRevision !== data.revision) {
+      selectedNode = null;
+      paint(data); paintedRevision = data.revision || "";
+    }
+    if (data.cache?.saved) text($("#graph-freshness"), t("Saved graph · checking for updates…"));
+  }
   async function load() {
+    const requestId = ++loadVersion, preferred = select.value;
+    const active = () => version === routeVersion && requestId === loadVersion;
     refresh.disabled = true;
+    async function saved() {
+      if (!channelId) return;
+      const data = await remote(`channels/${channelId}/graph?cacheOnly=1`);
+      if (active() && data) display(data);
+    }
     try {
-      const result = await remote("channels"); if (version !== routeVersion) return;
-      const old = select.value;
-      select.replaceChildren(...result.items.map(c => el("option", { value: c.id }, c.title)));
-      select.value = result.items.some(c => c.id === old) ? old : result.items[0]?.id || "";
-      channelId = select.value; state.channels = result.items;
+      const cached = await remote("channels?cacheOnly=1"); if (!active()) return;
+      if (cached.items.length) {
+        catalogue(cached.items, preferred);
+        await saved(); if (!active()) return;
+      }
+      const result = await remote("channels"); if (!active()) return;
+      catalogue(result.items, preferred);
       if (!channelId) throw new Error(t("No channels available for this customer key"));
-      const data = await remote(`channels/${channelId}/graph`); if (version !== routeVersion) return;
-      state.data = data; banner("");
-      const pending = Object.entries(data.status.states || {}).filter(([k]) => !["succeeded", "failed"].includes(k)).reduce((s, [,v]) => s + v, 0);
-      const mode = data.status.processingMode === "batch" ? t("Scheduled batch") : t("Continuous background extraction");
-      metric.replaceChildren(stats([["◈", t("Entities"), data.nodes.length], ["↗", t("Relationships"), data.edges.length], ["◷", t("Pending tasks"), pending], ["≋", t("Processing mode"), mode, true]]));
-      text($("#graph-freshness"), data.truncated ? t("Partial graph shown") : i18n.join([t("Last completed · "), time(data.status.completedWatermark)], ""));
-      details.replaceChildren(el("div", { class: "detail-label" }, t("Channel information")), el("h3", {}, select.selectedOptions[0]?.textContent || channelId),
-        el("p", {}, data.status.graphAllowed ? t("The server is receiving and processing material in the background.") : t("Waiting for processing window {window} ({timezone})", { window: data.status.batchWindow, timezone: data.status.timezone })),
-        el("p", {}, t("Shared graph · Channels using the same schema show one graph. Counts are graph totals, not per-channel totals.")),
-        el("p", {}, "Schema · " + data.schemaId.slice(0, 12)), el("hr"), el("div", { class: "detail-label" }, t("Select an entity to see evidence")));
-      paint(data);
+      if (!state.data) { await saved(); if (!active()) return; }
+      const data = await remote(`channels/${channelId}/graph`); if (!active()) return;
+      display(data);
     } catch (e) {
-      if (version !== routeVersion) return;
-      banner(e.message); metric.replaceChildren(stats([["◈", t("Entities"), "—"], ["↗", t("Relationships"), "—"], ["◷", t("Pending tasks"), "—"], ["≋", t("Server status"), t("Disconnected"), true]]));
+      if (!active()) return;
+      banner(e.message);
+      if (state.data) text($("#graph-freshness"), t("Saved graph · could not check for updates"));
+      else metric.replaceChildren(stats([["◈", t("Entities"), "—"], ["↗", t("Relationships"), "—"], ["◷", t("Pending tasks"), "—"], ["≋", t("Server status"), t("Disconnected"), true]]));
       if (!state.data) { stage.querySelector(".empty")?.remove(); stage.append(empty(t("Connect your intelligence network"), t("Enter the shared server URL and customer key in settings to explore channel graphs."))); }
-    } finally { refresh.disabled = false; }
+    } finally { if (active()) refresh.disabled = false; }
   }
   select.addEventListener("change", load);
   search.addEventListener("input", () => {

@@ -5,6 +5,15 @@
 > Model waits default to 300 seconds. `WISEFLOW_LLM_TIMEOUT` overrides
 > `OSBI_MODEL_TIMEOUT_SECONDS`, which overrides `server.models.timeoutSeconds`.
 > See [current timeout configuration](../docs/supabase-v4-deployment.md).
+> Current graph reads support `GET /v1/ontology/graph?libraryId=...&knownRevision=...`.
+> Full views include `revision`; a matching revision returns only
+> `{"notModified":true,"revision":"..."}` after normal authentication, without
+> graph collection or receipt loading. Store writes, provenance merges, graph
+> supersession, seed loads, receipt completion and server restarts invalidate
+> revisions. The requested node limit is part of the revision. A concurrent
+> mutation leaves the returned full view's revision blank so it is checked again.
+> This supports the client's saved dashboard views; changed views are replaced
+> in full. See [dashboard caching](../client/README.md#dashboard-pages).
 > The remaining sections still describe the retired runtime; use the implementation
 > and `server/config/example/runtime.yaml` for current configuration.
 

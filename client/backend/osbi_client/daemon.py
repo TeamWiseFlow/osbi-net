@@ -12,6 +12,7 @@ from hunters.wx_mp import MpScanError
 from .browser import Browser, BrowserError
 from .state import State
 from .cache import LocalCache
+from .graph_cache import GraphCache
 from .material_urls import forbidden_url
 from .server_client import request, ServerError
 
@@ -32,6 +33,7 @@ class Daemon:
         self.data_dir = data_dir
         self.state = State(data_dir / "client.db")
         self.cache = LocalCache(self.state)
+        self.graph_cache = GraphCache(self.state)
         self.last_cache_cleanup = 0
         self.browser = browser or Browser(data_dir / "browser", warning_handler=self.browser_warning)
         self.transport = transport
