@@ -1,48 +1,32 @@
-# OSBI-NET
+# OSBI-Net
 
 English | [简体中文](README.zh-CN.md)
 
-**Open-Source Business Intelligence Network — distributed collection, shared intelligence.**
+**Find business intelligence worth investigating in the public sources you choose.**
 
-OSBI-Net is built for enterprises with multiple departments, subsidiaries and
-business lines. Let each team collect the information it needs, bring the evidence
-into a shared repository, and connect entities and relationships across sources.
-Over time, those contributions build a group-wide, ontology-based world model
-that supports both everyday reports and your own business applications.
+OSBI-Net (Open Source Business Intelligence Network) helps teams keep track of what's changing outside their organization. It collects information on a schedule from designated public sources and uses a domain ontology to extract entities, events and relationships. Connect clues across sources, then go back to the original evidence to decide what's worth following up.
 
-> **Planning a private deployment?** We welcome inquiries at
-> **[35252986@qq.com](mailto:35252986@qq.com)** about enterprise rollout,
-> domain ontologies and integration with your existing systems.
+## What can you use it for?
 
-## When Separate Clues Become Useful Intelligence
-
-A procurement team follows suppliers. A regional office tracks projects and
-policy changes. A business development team watches market activity. Each sees a
-different part of the same business environment.
-
-For example, a company's expansion announcement, a local project approval and
-an equipment tender may become more useful when viewed together: they could
-suggest a potential customer, a competitive move or a risk worth investigating.
-OSBI-Net gives analysts and agents a shared evidence base for examining these
-connections and checking them against the original sources.
-
-It is especially suited to organizations that want departments to collect
-independently while accumulating knowledge for the whole group. You can start
-with one server and one client, then connect more teams as the pilot grows.
-
-## What You Get
-
-| Capability | What it enables |
+| Use case | What to follow |
 | --- | --- |
-| Distributed collection | Departments run their own clients, sources and collection schedules, contributing to a shared intelligence repository. |
-| Web, RSS and optional WeChat sources | Browser-based acquisition, feed collection and an authorized WeChat module cover different information channels. |
-| Shared, traceable evidence | Retain original content blocks, source URLs and publication metadata alongside extracted entities and relationships. |
-| A domain ontology and knowledge graph | Define the entity types and relationships relevant to your organization, then accumulate a structured view of its business environment. |
-| Ready-to-use reports | Generate TopNews and weekly analysis with independent topics, selection rules, writing prompts and schedules. |
-| APIs, CLI and MCP | Reuse the same evidence and graph for enterprise applications and agent workflows. |
-| Deployment control | Host clients and the shared server in your own environment and choose your model endpoints. |
+| Policy tracking | Watch agency announcements, policy revisions and public consultations for changes relevant to your work. |
+| Industry intelligence | Bring industry announcements, tenders and project updates together to spot trends worth investigating. |
+| Competitor monitoring | Follow product launches, investments, expansions and partnerships from selected companies. |
+| Supply chain risk | Read supplier announcements, project changes and regional policies together to flag risks for review. |
+| Research monitoring | Follow selected journals, preprint feeds or research institutions, and find links between topics, institutions and projects. |
 
-## From Department Collection to Group Knowledge
+## Interface preview
+
+![OSBI-Net interface: intelligence graph, task settings, reports and notifications](docs/screenshots/osbi-net-interface-grid.png)
+
+*Screens shown in Chinese with fictional demo data.*
+
+## How it works
+
+1. **Distributed collection.** Departments run their own clients and choose their own public sources, schedules and submission channels. They contribute material to a shared server.
+2. **Consistent extraction and storage on the server.** The server selects material for each configured channel and processes it in batches through a persistent queue. A domain ontology defines the entities and relationships to extract. Facts from different sources go into the same graph with their original excerpts, links and publication dates.
+3. **A shared graph and evidence service.** Authorized nodes can reuse the graph and supporting evidence through the dashboard, HTTP API, CLI or MCP. Teams can query shared contributions or just their own, while keeping report settings and history local.
 
 ```mermaid
 flowchart LR
@@ -53,20 +37,19 @@ flowchart LR
     S --> Q["APIs / MCP<br/>Business applications and agents"]
 ```
 
-Each client manages its own sources and browser sessions. The server selects
-relevant material for configured channels, preserves original evidence and queues
-ontology extraction for batch processing. The graph dashboard lets users explore
-entities, relationships, paths and supporting sources as results become available.
+## Quick start: begin with one source
 
-Nodes in the same authorized network share contributions. Queries can use shared
-evidence or only the current node's contributions; separate networks have separate
-state. Report profiles and editorial history stay on each client, so departments
-can use shared knowledge while preparing different outputs.
+1. **Get a shared server.** If you already have one, ask the administrator for its HTTPS URL and your node key. Otherwise, use the [server guide](server/README.md) and the [deployment guide](docs/supabase-v4-deployment.md) to configure channels, a domain ontology, model access and credentials.
+2. **Start a client.** The source-install example below uses the verified Ubuntu 22.04+ (x86_64) setup. For other installation routes, see the [client guide](client/README.md).
 
-The server's configured schemas define the domain's entity types and relationship
-types. Extracted facts and their evidence populate that model over time, building
-a reusable representation of organizations, people, projects, policies and other
-concepts relevant to your deployment.
+   ```bash
+   git clone --branch dev https://github.com/TeamWiseFlow/osbi-net.git
+   cd osbi-net
+   bash client/scripts/install.sh
+   bash client/scripts/run.sh
+   ```
+
+3. **Run your first collection.** Open [Source Settings](http://127.0.0.1:8781/settings), enter your server URL and key, then add one public policy bulletin or RSS feed. Choose a submission channel and run the source manually. Check progress in Notifications. Once the server has processed the material, open an entity in the graph to check its relationships and original evidence. To turn the findings into a brief, configure TopNews or a weekly report in Tasks.
 
 ## Two Built-In Tasks, Ready for Daily Work
 
@@ -122,34 +105,7 @@ for distributed information collection and shared ontology intelligence. See
 [third-party notices](THIRD_PARTY_NOTICES.md) for dependency and browser-asset
 attribution.
 
-## Try It with One Team
-
-You need a shared server and at least one client. For a new network, have an
-administrator follow the [server guide](server/README.md) and
-[deployment guide](docs/supabase-v4-deployment.md) to configure channels, domain
-schemas, model credentials and access keys. If your organization already has a
-server, obtain its HTTPS URL and your customer/node key.
-
-On a client machine, try the current source:
-
-```bash
-git clone --branch dev https://github.com/TeamWiseFlow/osbi-net.git
-cd osbi-net
-bash client/scripts/install.sh
-bash client/scripts/run.sh
-```
-
-Open **http://127.0.0.1:8781/settings**, enter the server URL and key, add a few
-sources and choose their submission channels. After collection and the server's
-ontology batch, explore the graph and configure a report in **Tasks**.
-
-Ubuntu 22.04+ x86_64 is the verified client platform; visible browser interaction
-needs a graphical session. The shared server uses Python 3.12+. Configure your
-model services separately. For packaged releases, GitHub/domestic installers,
-WeChat setup, schedules and upgrades, follow the complete client manual:
-**[English](client/README.md)** · **[简体中文](client/README.zh-CN.md)**.
-
-### Optional WeChat Module
+## Optional WeChat Module
 
 [WX_CONTAINER](WX_CONTAINER/README.md) provides deployment templates for the
 optional WeChat acquisition module. Its implementation and container images are
