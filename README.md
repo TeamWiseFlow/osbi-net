@@ -4,6 +4,10 @@ English | [简体中文](README.zh-CN.md)
 
 **Find business intelligence worth investigating in the public sources you choose.**
 
+> When a carmaker suddenly asks suppliers to stock more parts, is that good news or a warning sign?
+>
+> In December 2024, Jiyue Auto’s business [unraveled overnight](https://companies.caixin.com/2024-12-13/102267572.html). But as one industry insider [later recalled](https://m.huxiu.com/article/3910599.html), Jiyue was already asking suppliers for volumes well above its vehicle sales in September and October. On their own, the orders looked like a sign of strong demand. Put them alongside publicly reported sales, and the mismatch becomes clear.
+
 OSBI-Net (Open Source Business Intelligence Network) helps teams keep track of what's changing outside their organization. It collects information on a schedule from designated public sources and uses a domain ontology to extract entities, events and relationships. Connect clues across sources, then go back to the original evidence to decide what's worth following up.
 
 ## What can you use it for?
@@ -18,7 +22,7 @@ OSBI-Net (Open Source Business Intelligence Network) helps teams keep track of w
 
 ## Interface preview
 
-![OSBI-Net interface: intelligence graph, task settings, reports and notifications](docs/screenshots/osbi-net-interface-grid.png)
+![OSBI-Net interface: intelligence graph, task settings, reports and notifications](docs/ui_ref.png)
 
 *Screens shown in Chinese with fictional demo data.*
 

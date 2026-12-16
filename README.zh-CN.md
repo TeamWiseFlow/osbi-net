@@ -4,6 +4,12 @@
 
 **从指定的公开信源，发现值得核实的商业情报。**
 
+> 一家车企突然要求供应商多备货，是好消息，还是风险信号？
+>
+> 2024 年 12 月，极越汽车[一夜闪崩](https://www.nbd.com.cn/articles/2024-12-11/3682943.html)。但据一位从业者[事后回忆](https://m.huxiu.com/article/3910599.html)，早在 9、10 月，极越向供应商提出的供货需求就已远超同期销售水平。单看订单，像是需求旺盛，与公开销量放在一起看，异常就浮现了。
+
+这正是 OSBI-Net 要解决的问题：把分散的信息关联起来，让单条消息里看不出来的风险，成为可以追查的线索。
+
 OSBI-Net（Open Source Business Intelligence Network）面向需要持续跟踪外部动态的团队。它定时获取指定公开信源的信息，用领域本体提取实体、事件和关系，把分散的线索连起来。你可以沿关联回看原文，判断哪些变化值得跟进。
 
 ## 能用在哪些场景？
@@ -18,7 +24,7 @@ OSBI-Net（Open Source Business Intelligence Network）面向需要持续跟踪�
 
 ## 界面预览
 
-![OSBI-Net 四宫格：情报图谱、任务设定、任务产出、消息通知](docs/screenshots/osbi-net-interface-grid.png)
+![OSBI-Net：情报图谱、任务设定、任务产出、消息通知](docs/ui_ref.png)
 
 *界面使用虚构演示数据。*
 
