@@ -5,59 +5,39 @@ from typing import Any, Dict, List, Tuple
 
 HINT_SEP = "｜"
 
-# 类型 → prompt 内联提示语（只列有规则的类型；未列出的原样传递）
+# Schema identifiers retain their original language; guidance is generic English.
 ENTITY_HINTS: Dict[str, str] = {
-    "人物": "只提人名本身(2-4字)，职务称谓剥离、不要带在人物名里；"
-            "企业高管、学者、记者、评论员用人物，党政机关领导用领导干部",
-    "领导干部": "只提人名本身，不带职务前缀后缀(书记/区长/主任等)；"
-              "仅用于党政机关/政府机构任职或有完整政府职务的人名",
-    "职务": "完整职务称谓，必须带具体行政区划或机构名(如'克州党委书记'"
-            "'上海市数据局局长''某银行首席经济学家')；裸书记/主任/首席经济学家丢弃；"
-            "只写'省委/市委/区委'而没有具体省市区名的职务丢弃，与人物分开提取；"
-            "市委常委等兼任职务不作为职务提取依据，取其实质性职务"
-            "(如'上海市委常委、浦东新区区委书记'提取为'浦东新区区委书记')",
-    "政府机构（含党组织）": "机构名必须带行政区划/辖区限定(如'克州党委''临汾路街道党工委'，"
-                          "不能只提'党委''党工委')；含各级社会工作部(文中'XX社会工作'即其简称)；"
-                          "指政府机关时用全称(如'安徽省人民政府')，裸地区名不算机构；"
-                          "行政区域名(嘉兴市、秀洲区、洪合镇)按对应级别提取，供'位于'关系使用",
-    "社会群体": "带限定语的具体群体(新就业群体、老年志愿者、外卖骑手、个体工商户)；"
-              "'群众''居民''市民''社区居民''志愿者''商户'等无限定泛称不要提取",
-    "概念议题": "治理议题与宏观理念(基层治理现代化、共同富裕、营商环境)；"
-             "CPI、GDP等客观名词不要放这里：经济库归'通用名词'，政策库不提取；"
-             "基层治理/社区治理/社会治理/基层党建/协同治理/高质量发展等伞形词不要单独成节点",
-    "通用名词": "客观名词：统计指标、专业术语(CPI、GDP、数字化转型、可再生能源)；仅经济库使用",
-    "治理机制": "有专名的工作法、机制、基层治理品牌——带引号的品牌名也算"
-             "(如'她力量''新青年''三所联动''新时代枫桥经验')；"
-             "党建引领/志愿服务/联合巡查/联合处置/联合会商/吹哨等泛流程词不要提取",
-    "机构组织": "机构名必须带行政区划/辖区限定('宝华里居民区居委会'而非'居委会')；"
-              "带引号的治理品牌新名词不是机构，归'治理机制'",
-    "境外组织": "境外企业、社会团体等其余境外主体；政策库统一用本类，经济库优先使用"
-              "更细的境外国家/地区、境外政府机构、国际组织；港澳台不得归入",
-    "境外国家/地区": "主权国家、地区、外国城市/行政区(美国、日本、欧元区、莫斯科)；经济库细分用",
-    "境外政府机构": "外国中央政府机构/央行/白宫/美联储等(日本总务省、美国能源部、俄罗斯央行)；经济库细分用",
-    "国际组织": "政府间/国际组织(欧盟、联合国、经合组织、世界银行)；经济库细分用",
-    "金融机构": "带名称的具体持牌金融机构：银行、基金公司、保险公司、证券公司、资产管理公司；"
-              "裸'银行''基金公司'等通名不提取",
-    "交易场所": "具体交易场所：上海证券交易所、上海期货交易所、上海黄金交易所、北京证券交易所；"
-              "裸'交易所'不提取",
-    "金融产品": "可交易或可申购的具体金融产品/指数：ETF、基金、股票、债券、股指、期货合约；"
-              "泛称'金融产品'不提取",
-    "经济指标": "可量化的宏观经济指标：CPI、GDP、PMI、M2、社会融资规模、失业率、进出口总额",
-    "居民活动": "社区居民文体活动及居民文体团队，如彩凤鼓乐队；在本业务中按居民活动提取，不作为机构",
-    "会议论坛": "可唯一定位的会议，名称带主办方/地区等限定；裸民营企业座谈会、10月份新闻发布会不提取",
+    "人物": "A named person, without title or position affixes; use a more specific class when supported.",
+    "领导干部": "A named public official with an explicitly supported governmental position; omit title affixes.",
+    "职务": "A complete position qualified by the named organization or jurisdiction; omit ambiguous bare titles.",
+    "政府机构（含党组织）": "A concrete public body with its source-supported name and jurisdiction, not a bare region or generic office.",
+    "社会群体": "A specifically qualified group; omit unqualified generic references to people or residents.",
+    "概念议题": "A specific stable topic or concept with independent query value; omit slogans and broad umbrella descriptions.",
+    "通用名词": "An objective technical term or statistical indicator, only when this class exists in the active schema.",
+    "治理机制": "A specifically named method or mechanism, not an ordinary activity, generic process or organization.",
+    "机构组织": "A concrete named organization with enough source-supported qualifiers to identify it.",
+    "境外组织": "An explicitly foreign organization; prefer a more specific active-schema subclass when supported.",
+    "境外国家/地区": "A specifically named foreign country or geographic region, when this class exists.",
+    "境外政府机构": "A named foreign governmental body, when this specific class exists.",
+    "国际组织": "A named international or intergovernmental organization, when this specific class exists.",
+    "金融机构": "A concrete named financial institution, not a generic institution category.",
+    "交易场所": "A concrete named exchange or trading venue, not a generic venue category.",
+    "金融产品": "A specifically identifiable financial instrument, product or index, not a generic category.",
+    "经济指标": "A named measurable economic indicator supported by the source.",
+    "居民活动": "A specifically described community activity or participating activity group supported by the source.",
+    "会议论坛": "An identifiable meeting or forum with sufficient source-supported organizer, place or edition qualifiers.",
 }
 
 PREDICATE_HINTS: Dict[str, str] = {
-    "现任": "人物 现任 职务(如'陈吉宁 现任 上海市委书记')",
-    "考察": "参观/视察/考察/走访对象统一用本谓词",
-    "落实": "行动落实政策的强关联；仅顺带提到政策用'提及'",
-    "强调": "领导讲话强调的主题(议题/政策/群体)",
-    "上市": "企业或ETF/基金 上市/挂牌于 交易场所",
-    "跟踪": "ETF/基金 跟踪 指数、商品或资产标的",
-    "发布数据": "机构 发布 经济指标(如'国家统计局 发布数据 CPI')",
-    "位于": "机构/场所/企业/平台 位于 行政区域(省/市/区县/街镇)；"
-            "指向原文同句出现、最明确的区县级区域，如'洪合毛衫市场 位于 秀洲区'",
-    "隶属": "行政区域或机构的上下级：区县 隶属 地市、街镇 隶属 区县；仅原文明确时提取",
+    "现任": "A named person currently holds a fully qualified position, explicitly supported by the source.",
+    "考察": "An explicitly described inspection or visit to the target entity.",
+    "落实": "Direct implementation of a policy or decision; a passing mention is insufficient.",
+    "强调": "A speaker explicitly emphasizes the target topic, policy or group.",
+    "上市": "A named organization or financial instrument is listed at the target trading venue.",
+    "跟踪": "A financial product explicitly tracks the target index, commodity or asset.",
+    "发布数据": "An organization explicitly publishes data for the target indicator.",
+    "位于": "Location supported by an explicit statement; geographic location edges are application-derived.",
+    "隶属": "An explicitly supported parent-child hierarchy; administrative-region hierarchy is application-derived.",
 }
 
 

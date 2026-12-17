@@ -13,7 +13,7 @@ from urllib.parse import urljoin, urlsplit
 from osbi_contracts.timeouts import resolve_timeout_seconds
 
 from .snapshot_index import prepare_capture, image_eligible
-from .vision import VisionClient, InvalidImageError, DECORATIVE_MARKER, EMPTY_MARKERS
+from .vision import VisionClient, InvalidImageError, DECORATIVE_MARKER, EMPTY_MARKERS, vision_identity
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,7 @@ class ImageEnricher:
         self.enabled = config.enabled
         self.cache = cache
         self.client = client or VisionClient(config, limit=limit)
+        self.cache_scope = vision_identity(config, getattr(self.client, "prompt", None))
         self.event = event or (lambda *a, **k: None)
         self._tasks = {}
 
@@ -127,7 +128,7 @@ class ImageEnricher:
 
     async def _recognize(self, url):
         if self.cache:
-            cached = self.cache.image_text_get(url)
+            cached = self.cache.image_text_get(url, scope=self.cache_scope)
             if cached is not None and cached not in EMPTY_MARKERS:
                 return cached
         try:
@@ -140,5 +141,5 @@ class ImageEnricher:
             logger.warning("vision recognize failed for %s: %s", url, error)
             return None
         if value and value not in EMPTY_MARKERS and self.cache:
-            self.cache.image_text_put(url, value)
+            self.cache.image_text_put(url, value, scope=self.cache_scope)
         return value

@@ -103,7 +103,9 @@ caps. `OSBI_MODEL_TIMEOUT_SECONDS` can override saved values; report-specific
 shared-server reads and CLI/MCP have corresponding environment overrides; see
 [timeout configuration](../client/README.md#model-and-request-timeouts). Existing
 explicit saved timeouts are preserved until changed or overridden.
-Task/board `prompt` values override the corresponding built-in prompts. Local
+Built-in model instructions are generic English. `OSBI_CLIENT_PROMPTS_FILE`
+provides validated client-wide defaults; see the client manual for supported keys.
+Task/board `prompt` values override the corresponding file or built-in prompts. Local
 `nodeRules.topnewsShout`, `topnewsSuffix` and `weeklyIntro` configure output copy;
 Weekly introduction wraps the finished digest using `{date}` and `{digest}`.
 Weeklyreport writes board drafts first, then makes one combined call for relation

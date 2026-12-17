@@ -113,6 +113,20 @@ class State(Database):
                 conn.execute("ALTER TABLE acquisition_pages ADD COLUMN lane TEXT NOT NULL DEFAULT 'automatic'")
                 conn.execute("ALTER TABLE acquisition_pages ADD COLUMN manual_queued REAL NOT NULL DEFAULT 0")
                 conn.execute("UPDATE acquisition_pages SET lane='manual',manual_queued=CASE WHEN prompt_started>0 THEN prompt_started ELSE created END WHERE state='waiting_for_user' OR id IN (SELECT return_page FROM browser_profiles WHERE mode='headed')")
+            if "manual_started" not in page_columns:
+                conn.execute("ALTER TABLE acquisition_pages ADD COLUMN manual_started REAL NOT NULL DEFAULT 0")
+                # Old switch failures never reached a prompt. Require confirmation
+                # before replaying any workflow whose outcome was lost.
+                recovered = conn.execute("UPDATE acquisition_pages SET state='pending',browser=json_set(browser,'$.replayConfirmation',json('true')),updated=? WHERE lane='manual' AND state='interrupted' AND error='浏览器切换失败，请检查后重新执行' AND run_id IN (SELECT id FROM runs WHERE state NOT IN ('succeeded','failed','cancelled'))", (time.time(),)).rowcount
+                if recovered:
+                    conn.execute("INSERT INTO events(at,kind,level,message,run_id,details) VALUES (?,?,?,?,?,?)",
+                                 (time.time(), "browser_switch_recovered", "warning", "已恢复旧版本遗留的浏览器切换失败人工项", "", encode({"pageCount": recovered})))
+            profile_columns = {row[1] for row in conn.execute("PRAGMA table_info(browser_profiles)")}
+            for name, definition in (("switch_target", "TEXT NOT NULL DEFAULT ''"),
+                                     ("switch_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                                     ("switch_next_at", "REAL NOT NULL DEFAULT 0")):
+                if name not in profile_columns:
+                    conn.execute(f"ALTER TABLE browser_profiles ADD COLUMN {name} {definition}")
             if not had_page_queue:
                 for legacy in conn.execute("SELECT source,browser FROM runs WHERE state NOT IN ('succeeded','failed','cancelled')").fetchall():
                     source, browser = json.loads(legacy[0]), json.loads(legacy[1])

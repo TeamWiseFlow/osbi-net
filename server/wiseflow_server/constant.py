@@ -5,14 +5,18 @@ keys) lives in ``runtime.yaml``; see ``runtime_config.py``. Environment
 variables remain available as operator overrides for the model and batch knobs,
 but the code no longer hardcodes a channel/schema map.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import time
 import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS, MODEL_TIMEOUT_ENV, resolve_timeout_seconds
+from osbi_contracts.prompts import load_prompt_overrides
 
 from .runtime_config import ConfigError, ServerConfig, load_runtime_config
+
+SERVER_PROMPT_KEYS = frozenset({"relevance", "catalog", "catalog_window", "date_window",
+                                "selection_retry", "entities", "relations"})
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,7 @@ class Settings:
     schema_path: Path | None = None
     graph_path: Path | None = None
     libraries_path: Path | None = None
+    prompts: dict[str, str] = field(default_factory=dict)
 
     @property
     def data_dir(self) -> Path:
@@ -69,6 +74,7 @@ class Settings:
         models = config.models
         settings = cls(
             config=config,
+            prompts=load_prompt_overrides(os.environ.get('OSBI_PROMPTS_FILE'), SERVER_PROMPT_KEYS),
             selected_model=os.environ.get('SELECTED_MODEL', models.selected).strip(),
             performance_model=os.environ.get('PERFORMANCE_MODEL', models.performance).strip(),
             base_url=os.environ.get('SF_BASE_URL', models.base_url).strip(),

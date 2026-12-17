@@ -1,6 +1,8 @@
 # OSBI client configuration template (no deployment settings or secrets).
 # Runtime settings are stored outside the repository through the dashboard or
 # `osbi-client configure`. Choose channels, sources and report sections locally.
+# Optional client-wide prompt defaults come from OSBI_CLIENT_PROMPTS_FILE, an
+# external UTF-8 JSON file. Task/board prompts below take precedence.
 
 serverUrl: ""
 serverKey: ""  # Write-only node key, issued by the shared server.

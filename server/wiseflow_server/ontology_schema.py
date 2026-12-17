@@ -64,7 +64,7 @@ class OntologySchema:
     def prompt(self):
         return {
             'classes': [{'label': label, 'ancestors':sorted(self.ancestry[label] - {label}),
-                         'hint':'；'.join(ENTITY_HINTS.get(parent, '') for parent in sorted(self.ancestry[label])
+                         'hint':'; '.join(ENTITY_HINTS.get(parent, '') for parent in sorted(self.ancestry[label])
                                          if ENTITY_HINTS.get(parent))} for label in sorted(self.classes)],
             'predicates': [dict(label=label, domain=value['domain'], range=value['range'],
                                 hint=PREDICATE_HINTS.get(label, ''))

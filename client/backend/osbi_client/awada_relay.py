@@ -39,7 +39,7 @@ def load_config(config):
 
 
 def request_id(kind, identity):
-    return f"linxiaozhu-{kind}-{hashlib.sha256(identity.encode()).hexdigest()}"
+    return f"osbi-{kind}-{hashlib.sha256(identity.encode()).hexdigest()}"
 
 
 def _first_value(data, *keys):

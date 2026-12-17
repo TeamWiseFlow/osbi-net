@@ -10,6 +10,7 @@ from osbi_contracts.material import material_hash
 from osbi_contracts.urls import canonical_url
 from hunters.wx_mp import MpScanError
 from .browser import Browser, BrowserError
+from .prompts import client_prompts
 from .state import State
 from .cache import LocalCache
 from .graph_cache import GraphCache
@@ -30,6 +31,7 @@ IDLE_BROWSER_SWEEP_SECONDS = 5
 
 class Daemon:
     def __init__(self, data_dir, *, browser=None, transport=None, decision_transport=None, vision_transport=None):
+        client_prompts()
         self.data_dir = data_dir
         self.state = State(data_dir / "client.db")
         self.cache = LocalCache(self.state)
