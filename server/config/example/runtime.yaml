@@ -31,6 +31,9 @@ server:
     windowEnd: "06:18"
     timezone: Asia/Shanghai
     maxSeconds: 14400
+  # Initial prompt overrides; later edits can be saved in the server dashboard.
+  # Omitted stages use generic English built-in instructions.
+  prompts: {}
   auth:
     mode: node-key
     keysFile: nodes.keys.example.json

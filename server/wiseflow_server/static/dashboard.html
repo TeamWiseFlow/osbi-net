@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>OSBI Server</title>
+  <link rel="stylesheet" href="/dashboard/assets/dashboard.css">
+  <script defer src="/dashboard/assets/echarts.min.js"></script>
+  <script defer src="/dashboard/assets/dashboard.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#overview"><span class="brand-icon">◈</span><span>OSBI <b>SERVER</b><small>INTELLIGENCE NETWORK</small></span></a>
+    <p class="nav-label" data-i18n="Server workspace">Server workspace</p>
+    <nav>
+      <a href="#overview" data-page="overview"><span>▦</span><span data-i18n="Overview">Overview</span></a>
+      <a href="#nodes" data-page="nodes"><span>◎</span><span data-i18n="Reporting nodes">Reporting nodes</span></a>
+      <a href="#graph" data-page="graph"><span>◈</span><span data-i18n="Graph & query">Graph & query</span></a>
+      <a href="#configuration" data-page="configuration"><span>⚙</span><span data-i18n="Configuration">Configuration</span></a>
+    </nav>
+    <div class="sidebar-bottom"><span class="status-dot"></span><span data-i18n="OSBI application console">OSBI application console</span><button id="logout" class="quiet" data-i18n="Sign out">Sign out</button></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div><span class="eyebrow">OSBI NET</span><span class="divider">/</span><span id="page-name">Overview</span></div><div class="toolbar"><label class="network-label" for="network" data-i18n="Network">Network</label><select id="network" aria-label="Data network"></select><select id="language" aria-label="Interface language"><option value="en">English</option><option value="zh">简体中文</option></select><span class="session-chip" data-i18n="Admin access">Admin access</span></div></header>
+    <div id="banner" role="alert" hidden></div>
+    <main id="content" aria-live="polite"></main>
+    <footer><span>OSBI Server</span><span data-i18n="Shared evidence. Traceable connections.">Shared evidence. Traceable connections.</span></footer>
+  </div>
+</body>
+</html>

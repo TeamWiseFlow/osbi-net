@@ -11,12 +11,9 @@ import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS, MODEL_TIMEOUT_ENV, resolve_timeout_seconds
-from osbi_contracts.prompts import load_prompt_overrides
 
 from .runtime_config import ConfigError, ServerConfig, load_runtime_config
-
-SERVER_PROMPT_KEYS = frozenset({"relevance", "catalog", "catalog_window", "date_window",
-                                "selection_retry", "entities", "relations"})
+from .prompts import SERVER_PROMPT_KEYS
 
 
 @dataclass(frozen=True)
@@ -42,6 +39,7 @@ class Settings:
     graph_path: Path | None = None
     libraries_path: Path | None = None
     prompts: dict[str, str] = field(default_factory=dict)
+    _dashboard_base: object | None = field(default=None, repr=False, compare=False)
 
     @property
     def data_dir(self) -> Path:
@@ -74,7 +72,7 @@ class Settings:
         models = config.models
         settings = cls(
             config=config,
-            prompts=load_prompt_overrides(os.environ.get('OSBI_PROMPTS_FILE'), SERVER_PROMPT_KEYS),
+            prompts=dict(config.prompts),
             selected_model=os.environ.get('SELECTED_MODEL', models.selected).strip(),
             performance_model=os.environ.get('PERFORMANCE_MODEL', models.performance).strip(),
             base_url=os.environ.get('SF_BASE_URL', models.base_url).strip(),
@@ -98,8 +96,8 @@ class Settings:
                                                              str(config.batch.max_seconds)))
         )
         if not all((settings.selected_model, settings.performance_model, settings.ontology_model,
-                    settings.fallback_model, settings.api_key)):
-            raise ValueError('Configure model names and WISEFLOW_LLM_API_KEY (or SF_KEY)')
+                    settings.fallback_model)):
+            raise ValueError('Configure model names in runtime.yaml or the server dashboard')
         if settings.concurrency < 1 or settings.timeout <= 0:
             raise ValueError('LLM concurrency and timeout must be positive')
         if not 0 <= settings.ontology_chunk_overlap < settings.ontology_chunk_chars:
@@ -110,4 +108,5 @@ class Settings:
         ZoneInfo(settings.ontology_batch_timezone)
         if settings.ontology_batch_max_seconds <= 0:
             raise ValueError('ONTOLOGY_BATCH_MAX_SECONDS must be positive')
-        return settings
+        from .dashboard_config import load_settings
+        return load_settings(settings)

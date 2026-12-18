@@ -48,7 +48,15 @@ def create_app(service=None):
     async def lifespan(app):
         if service is not None:
             app.state.service = service
-            yield
+            settings = getattr(service, 'settings', None)
+            if isinstance(settings, Settings):
+                from .dashboard import Dashboard
+                app.state.dashboard = Dashboard(app, settings)
+            try:
+                yield
+            finally:
+                if hasattr(app.state, 'dashboard'):
+                    await app.state.dashboard.close()
             return
         from core.async_database import AsyncDatabaseManager
         from core.wis.async_cache import SqliteCache
@@ -66,6 +74,9 @@ def create_app(service=None):
                     await pool.get(definition['id'])
                 app.state.control, app.state.net_services = control, pool
                 app.state.service = next(iter(pool.services.values()))
+                from .dashboard import Dashboard
+                app.state.dashboard = Dashboard(app, settings)
+                resources.push_async_callback(app.state.dashboard.close)
                 yield
             return
         db = AsyncDatabaseManager(logger=logging.getLogger('wiseflow-server'), db_path=settings.data_dir / 'data.db')
@@ -81,12 +92,18 @@ def create_app(service=None):
             await active.metrics.ensure_schema()
             resources.push_async_callback(active.close)
             app.state.service = active
+            app.state.model_client = client
+            from .dashboard import Dashboard
+            app.state.dashboard = Dashboard(app, settings)
+            resources.push_async_callback(app.state.dashboard.close)
             for engine in active.ontology_engines.values():
                 await asyncio.to_thread(engine.store.load_seeds, settings.seed_paths)
             active.batch.schedule()
             yield
 
     app = FastAPI(title='OSBI material extraction', lifespan=lifespan)
+    from .dashboard import install
+    install(app)
     from .ontology_api import router_for
     app.include_router(router_for(app))
     if service is not None:
@@ -96,6 +113,29 @@ def create_app(service=None):
     async def node_auth(request: Request, call_next):
         # /health stays open; every /v1/* route requires a node key when auth is
         # configured. Authentication runs before any cached read.
+        dashboard = getattr(app.state, 'dashboard', None)
+        if request.url.path.startswith('/dashboard'):
+            if dashboard is None:
+                return JSONResponse(status_code=503, content={'detail':'Dashboard is unavailable'})
+            response = await dashboard.dispatch(request, call_next)
+            response.headers.update({'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer',
+                'X-Content-Type-Options':'nosniff', 'X-Frame-Options':'DENY',
+                'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"})
+            return response
+        if request.url.path.startswith('/v1/'):
+            if dashboard and dashboard.applying:
+                return JSONResponse(status_code=503, content={'detail':'Configuration is being applied'}, headers={'Retry-After':'1'})
+            if dashboard:
+                dashboard.active_requests += 1
+            try:
+                return await business_request(request, call_next)
+            finally:
+                if dashboard:
+                    dashboard.active_requests -= 1
+        request.state.node_id = None
+        return await call_next(request)
+
+    async def business_request(request, call_next):
         if request.url.path.startswith('/v1/'):
             supplied = request.headers.get('Authorization', '')
             token = supplied[7:].strip() if supplied.startswith('Bearer ') else ''
@@ -118,8 +158,6 @@ def create_app(service=None):
                 return JSONResponse(status_code=401,
                                     content={'detail': 'Invalid or missing node key'})
             request.state.node_id = node_id
-        else:
-            request.state.node_id = None
         return await call_next(request)
 
     def service_for() -> ExtractionService:

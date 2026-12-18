@@ -24,8 +24,9 @@
 > Evidence filtering, sorting and cursor paging remain request-local; no query
 > result or filtered-page cache is introduced. Cold reads and changed revisions
 > still prepare complete read views. The cache is in memory and resets on restart.
-> The remaining sections still describe the retired runtime; use the implementation
-> and `server/config/example/runtime.yaml` for current configuration.
+> The dashboard and prompt sections below describe the current server. Older
+> deployment sections remain for historical reference; use
+> `server/config/example/runtime.yaml` for the current runtime configuration.
 
 # OSBI Shared Server
 
@@ -34,6 +35,76 @@ ingestion jobs, relevance/extraction algorithms, channel schemas, authoritative
 graphs, customer-key management and authenticated queries. It starts with the
 policy/economy schemas and assigns the fixed generic schema to new channels.
 Schema entity types and relationship predicates never expand automatically.
+
+## Server Dashboard
+
+The OSBI application has its own administrator dashboard at `/dashboard/`. It
+manages only this OSBI server, with no host-management, source-collection or
+report-task settings. All browser assets, including ECharts, are served locally.
+The interface supports English and Simplified Chinese without translating source
+material, schema labels or custom instructions.
+
+On first startup the server generates a random administrator token and saves it
+as `dashboard/access-token` under `server.dataDir`, with owner-only permissions.
+The first-run log shows the access path. To print the complete local access URL
+later without starting another server, use the same runtime configuration:
+
+```bash
+OSBI_CONFIG_FILE=/etc/osbi-net/runtime.yaml python -m wiseflow_server --dashboard-url --host 127.0.0.1 --port 8078
+```
+
+Open `http://SERVER_HOST:8078/dashboard?token=TOKEN`. The server establishes an
+HttpOnly, SameSite session and redirects to the dashboard without the token in the
+address bar. The token survives restarts. URL tokens are redacted from the OSBI
+Uvicorn access log, and dashboard responses disable caching and referrer delivery.
+When exposing the dashboard through HTTPS, ensure the reverse proxy forwards the
+original host and scheme and does not log token query strings itself. The administrator
+token controls the OSBI console; existing node-key authentication remains in place
+for `/v1/` business APIs. A node key does not grant dashboard access.
+
+The four pages provide:
+
+- **Overview:** libraries, configured/observed nodes, completed and pending block
+  counts, and recent reporting activity.
+- **Reporting nodes:** reporting times, submission/selection/extraction counts and
+  source-quality details. Last report time is activity evidence, not a live-client
+  heartbeat or an online-status guarantee.
+- **Graph & query:** the existing normalized graph with visible node and relation
+  labels, pan/zoom, entity/class/relation search, neighborhood or bounded path
+  queries, and original evidence with keyword/date/channel filters and pagination.
+  Queries reuse the service-owned stores and caches. The displayed graph is bounded
+  to 1,500 nodes; entity search and path queries use the full prepared graph.
+- **Configuration:** provider URL, write-only model key, selection/extraction/fallback
+  models, concurrency/timeouts, existing channel statements/date windows/rules,
+  Turtle schemas for existing libraries, and per-stage prompt overrides. A model
+  key can be supplied here after first startup; model calls remain unavailable
+  until a key is configured. Blank key input retains the current key; clearing is
+  an explicit control. Existing library IDs, channel routing, authentication and
+  batch schedules remain managed by the external runtime configuration.
+
+In Supabase mode the network selector uses the server's enabled OSBI networks and
+retains the configured net/shared data scope. Configuration is instance-wide and
+is applied to every active network; graph/evidence/metrics reads stay within the
+selected data scope. This does not administer the Supabase service or alter its
+schema, keys or network definitions.
+
+**Save & apply** validates the entire candidate before saving. Active HTTP reads,
+submissions and running ontology batches cause a retryable conflict rather than
+an in-flight configuration switch. Scheduled batches wait for the short apply
+window without losing their timer. Concurrent editors use a revision check.
+Configuration is stored atomically in `dashboard/config.json` under `server.dataDir`
+with owner-only permissions; edited schemas use immutable files in
+`dashboard/schemas/`. The original runtime and schema files are retained. Dashboard
+values take precedence on restart and apply to new processing without reopening
+the graph stores. Old model clients close once idle. Saved values are not uploaded
+or committed to the code repository.
+
+Changing statements, schemas or prompts does not automatically rescreen original
+material or rebuild completed graphs. Existing data remains stored; pending/new
+work uses the effective configuration. The dashboard does not start reprocessing
+or change source/report schedules. It does not support adding/deleting libraries
+or changing a channel's library assignment; those remain runtime configuration
+operations.
 
 ## Evidence Identity and Retention
 
@@ -177,8 +248,10 @@ configure real topics in the external runtime file. Schema labels and original
 source text retain their own language and must not be translated merely because
 instructions are English.
 
-Create a UTF-8 JSON file outside the repository to replace any instruction
-components below. Omitted keys retain defaults. Values may use any language.
+Use **Configuration → Prompts** to replace any of the instruction components
+below. The editor displays effective and built-in instructions, supports resetting
+one stage, and preserves custom values in any language. No prompt environment
+variable or separate prompt file is required.
 
 | Key | Instruction component |
 |---|---|
@@ -190,39 +263,33 @@ components below. Omitted keys retain defaults. Values may use any language.
 | `entities` | Schema-constrained entity extraction |
 | `relations` | Evidence-backed relations among supplied entities |
 
-```json
-{
-  "entities": "Extract only concrete, source-supported entities using exact labels from schema.classes. Preserve names in the source language. Return only a JSON object with an entities array; use an empty array when nothing qualifies."
-}
+For file-managed deployments, optional `server.prompts` in the external
+`runtime.yaml` supplies initial overrides. Dashboard changes take precedence:
+
+```yaml
+server:
+  # Other required runtime fields are omitted here.
+  prompts:
+    entities: >-
+      Extract only concrete source-supported entities using exact schema labels.
+      Preserve source-language names. Return only a JSON object with an entities
+      array, using an empty array when nothing qualifies.
 ```
 
-```bash
-export OSBI_CONFIG_FILE=/etc/osbi-net/runtime.yaml
-export OSBI_PROMPTS_FILE=/etc/osbi-net/prompts.local.json
-python -m wiseflow_server --host 127.0.0.1 --port 8078
-```
+Unknown stage keys and blank/non-string instructions are rejected. The server no
+longer reads `OSBI_PROMPTS_FILE`; migrate any old override values into the dashboard
+or `server.prompts`. Programmatic integrations may still supply `Settings.prompts`.
+`date_window` and `catalog_window` may use `{as_of}`, `{start}` and `{end}`; JSON
+and unrecognized braces remain literal. Selection combines its base instruction
+with the applicable catalog/window components; retry instructions precede validation
+details. Entity and relation overrides replace complete system instructions.
 
-`Settings.from_env()` reads and validates the file at startup. Unreadable files,
-invalid JSON, unknown keys and blank/non-string values fail startup. Restart the
-server after edits. `date_window` and `catalog_window` may use `{as_of}`, `{start}`
-and `{end}`; other braces, including JSON examples, remain literal. Selection
-combines the relevance instruction with the applicable catalog/window components;
-the retry instruction precedes machine-generated validation details. Entity and
-relation values replace the respective complete system instructions.
-
-Programmatic callers may pass a validated override mapping as `Settings.prompts`.
-Keep the JSON response contracts and evidence/schema constraints when customizing;
-validation, publication-date gates and domain/range checks still apply. The retired
-`info` and `routing` stages are not supported override keys in this runtime.
-
-Effective instructions participate in selection-cache and ontology extraction
-identities. Changing entity/relation instructions changes graph extraction identity;
-changing only selection instructions does not invalidate an unchanged graph result.
-Existing request IDs retain their original idempotent results. Prompt changes do
-not rewrite historical results or automatically reprocess completed graph jobs.
-Pending ontology jobs use the current server startup settings when processed. To
-rebuild completed jobs explicitly, use the authenticated ontology batch controls
-with `reprocess` enabled after restarting with the desired prompt file.
+Keep response contracts and evidence/schema constraints when customizing.
+Validation, publication-date gates and domain/range checks still apply. Effective
+instructions participate in selection-cache and ontology extraction identities.
+Changing only selection instructions does not invalidate unchanged graph results.
+Historical results are not automatically rebuilt, and pending ontology work uses
+the effective settings when it runs.
 
 ## Deployment Boundary
 

@@ -21,6 +21,7 @@ from typing import Any, Mapping
 
 import yaml
 from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS
+from .prompts import validate_prompts
 
 PROTOCOL_VERSION = 'material-extract/v4'
 ID_PATTERN = re.compile(r'^[a-z][a-z0-9_-]{0,63}$')
@@ -96,9 +97,12 @@ class ModelConfig:
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     ontology_chunk_chars: int = 3000
     ontology_chunk_overlap: int = 200
+    api_key_value: str | None = field(default=None, repr=False)
 
     @property
     def api_key(self) -> str:
+        if self.api_key_value is not None:
+            return self.api_key_value
         names = [self.api_key_env, 'WISEFLOW_LLM_API_KEY', 'SF_KEY']
         for name in names:
             if name and (value := os.environ.get(name, '').strip()):
@@ -189,6 +193,7 @@ class ServerConfig:
     seeds: tuple[Path, ...] = ()
     default_store: str = 'policy'
     config_fingerprint: str = ''
+    prompts: Mapping[str, str] = field(default_factory=dict)
 
     def channel(self, channel_id: str) -> ChannelConfig:
         try:
@@ -494,4 +499,5 @@ def load_runtime_config(explicit: str | Path | None = None) -> ServerConfig:
         seeds=seeds,
         default_store=default_store,
         config_fingerprint=_fingerprint(models, batch, stores, channels, seeds),
+        prompts=validate_prompts(server.get('prompts', {})),
     )
