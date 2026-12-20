@@ -26,6 +26,8 @@ OSBI-Net (Open Source Business Intelligence Network) helps teams keep track of w
 
 *Screens shown in Chinese with fictional demo data.*
 
+check a real case demo video: https://youtu.be/7cMu_wEQ1LE
+
 ## How it works
 
 1. **Distributed collection.** Departments run their own clients and choose their own public sources, schedules and submission channels. They contribute material to a shared server.

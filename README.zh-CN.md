@@ -28,6 +28,8 @@ OSBI-Net（Open Source Business Intelligence Network）面向需要持续跟踪�
 
 *界面使用虚构演示数据。*
 
+看一个真实案例演示视频：https://b23.tv/ubnUH5X 
+
 **[直接跳到快速上手](#快速上手从一个信源开始)**
 
 ## 技术特点
