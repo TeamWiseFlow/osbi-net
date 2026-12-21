@@ -51,42 +51,42 @@ cp -a "$ROOT/client/scripts" "$ROOT/client/skills" "$pkg/client/"
 cp "$ROOT/client/README.md" "$ROOT/client/README.zh-CN.md" "$pkg/client/"
 cp "$ROOT/LICENSE" "$pkg/"
 
-# Bundle only the pinned bridge source; DSH itself is installed from npm on target.
-fetch "https://codeload.github.com/TeamWiseFlow/codes/tar.gz/$OSBI_FEISHU_COMMIT" \
+# Bundle the reviewed bridge revision, including its upstream fixes.
+fetch "https://codeload.github.com/$OSBI_FEISHU_REPOSITORY/tar.gz/$OSBI_FEISHU_COMMIT" \
   "$stage/codes.tar.gz" "$OSBI_FEISHU_ARCHIVE_SHA256"
 mkdir "$stage/codes"
 tar -xzf "$stage/codes.tar.gz" --strip-components=1 -C "$stage/codes"
 cp -a "$stage/codes/dsh-feishu" "$pkg/client/dsh-feishu"
 cp "$stage/codes/LICENSE" "$pkg/client/dsh-feishu/LICENSE"
-# Isolate SDK message de-duplication when a customer configures multiple bots.
-"$python" - "$pkg/client/dsh-feishu/feishu-dsh-bridge.mjs" <<'PY'
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-text = path.read_text()
-anchor = 'const channel = Lark.createLarkChannel({'
-assert text.count(anchor) == 1, 'Review the pinned bridge before updating it'
-path.write_text(text.replace(anchor, anchor + '\n    cache: new Lark.DefaultCache(),'))
-PY
 
-# Ship compiled JS and lockfiles, never the runner's node_modules or venv.
+# Build production DSH/bridge dependencies with the exact bundled Node runtime.
+# Keep lifecycle scripts enabled for DSH's native runtime. Never copy host caches.
+export PATH="$pkg/tools/node/bin:$PATH"
+mkdir -p "$pkg/tools/dsh"
+cp "$ROOT/client/scripts/deepseek-harness/"package*.json "$pkg/tools/dsh/"
+npm ci --omit=dev --no-audit --no-fund --prefix "$pkg/tools/dsh"
+node "$pkg/tools/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" --version
+npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix "$pkg/client/dsh-feishu"
+npm test --prefix "$pkg/client/dsh-feishu"
+
+# Ship compiled browser JS and lockfiles; create the Python venv on target.
 browser="$pkg/client/backend/browser"
 mkdir -p "$browser"
 for item in package.json package-lock.json tsconfig.json assets.lock.json asset-locks scripts src bridge data LICENSE THIRD_PARTY_NOTICES.md; do
   cp -a "$ROOT/client/backend/browser/$item" "$browser/"
 done
-export PATH="$pkg/tools/node/bin:$PATH"
 npm ci --ignore-scripts --no-audit --no-fund --prefix "$browser"
 npm run build --prefix "$browser"
 node "$pkg/client/scripts/prepare-dist-data.mjs"
 rm -rf "$browser/node_modules" "$browser/src" "$browser/tsconfig.json"
 find "$pkg" -type d -name __pycache__ -prune -exec rm -rf {} +
-TAG="$tag" COMMIT="$(git -C "$ROOT" rev-parse HEAD)" FEISHU_COMMIT="$OSBI_FEISHU_COMMIT" DSH_VERSION="$OSBI_DSH_VERSION" "$python" - "$pkg/build-info.json" <<'PY'
+TAG="$tag" COMMIT="$(git -C "$ROOT" rev-parse HEAD)" FEISHU_REPOSITORY="$OSBI_FEISHU_REPOSITORY" FEISHU_COMMIT="$OSBI_FEISHU_COMMIT" DSH_VERSION="$OSBI_DSH_VERSION" "$python" - "$pkg/build-info.json" <<'PY'
 import json, os, sys
 from pathlib import Path
 Path(sys.argv[1]).write_text(json.dumps({"tag": os.environ["TAG"], "commit": os.environ["COMMIT"],
-    "platform": "ubuntu-amd64", "format": 1, "dshVersion": os.environ["DSH_VERSION"],
-    "feishuCommit": os.environ["FEISHU_COMMIT"]}, indent=2) + "\n")
+    "platform": "ubuntu-amd64", "format": 2, "dshVersion": os.environ["DSH_VERSION"],
+    "bundledDshRuntime": True, "bundledFeishuDependencies": True,
+    "feishuRepository": os.environ["FEISHU_REPOSITORY"], "feishuCommit": os.environ["FEISHU_COMMIT"]}, indent=2) + "\n")
 PY
 asset="osbi-client-${tag}-ubuntu-amd64.tar.gz"
 tar -czf "$output/$asset" -C "$pkg" .

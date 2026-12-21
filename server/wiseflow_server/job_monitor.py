@@ -1,4 +1,4 @@
-"""Metadata-only job journal with a durable Supabase delivery outbox.
+"""Operational job journal with a durable Supabase delivery outbox.
 
 SQLite remains the execution authority. Monitoring failures never fail a job;
 dirty revisions survive restarts and are retried independently of model work.
@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 import time
+
+from llm_client import PROVIDER_ERROR_CODE_LIMIT, PROVIDER_ERROR_MESSAGE_LIMIT
 
 logger = logging.getLogger(__name__)
 RETENTION = timedelta(days=7)
@@ -47,7 +49,7 @@ class JobMonitor:
 
     async def emit(self, job_id, job_type, *, preserve_running=False,
                    initialize_usage=False, usage_event=None, cache_hit=False, **changes):
-        """Persist only explicitly allowed operational fields, never free text."""
+        """Persist allowed operational fields and bounded provider diagnostics."""
         try:
             async with self.lock:
                 default = self.defaults(job_id, job_type)
@@ -96,6 +98,12 @@ class JobMonitor:
         # Events are produced by the HTTP client; retain only bounded metadata.
         entry = {key: event.get(key) for key in ['provider','model','requested_model',
             'prompt_tokens','completion_tokens','total_tokens','http_status','error_code','phase']}
+        if type(entry['http_status']) is int and not 200 <= entry['http_status'] < 300:
+            for key, limit in [('provider_error_code', PROVIDER_ERROR_CODE_LIMIT),
+                               ('error_message', PROVIDER_ERROR_MESSAGE_LIMIT)]:
+                value = event.get(key)
+                if isinstance(value, str):
+                    entry[key] = value[:limit]
         record['api_calls'] += 1
         entry['call'] = record['api_calls']
         record['model_usage'].append(entry)

@@ -1,11 +1,5 @@
-"""Downstream report tasks: shared sections, task overlays, schedules and targets.
-
-Sections are node-local templates (title/channels/query/territory/local rules).
-A task board is a read-only overlay (selector/topN/minEdges/purpose/prompt) over
-one section; the section itself is never mutated. Server channels remain global;
-boards are local report units and may share or combine channels.
-"""
-from dataclasses import dataclass
+"""Independent local report boards, legacy section migration, schedules and targets."""
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
 import re
 from typing import Literal
@@ -13,9 +7,10 @@ from zoneinfo import ZoneInfo
 
 from pydantic import Field, field_validator, model_validator
 from osbi_contracts.models import StrictModel
+from .push_wecom_webhook import MESSAGE_TYPES, parse_mentions, validate_webhook_url
 
-DEFAULT_TERRITORY = ["上海市", "静安区", "临汾路街道"]
 DEFAULT_TIMEZONE = "Asia/Shanghai"
+DEFAULT_DOCX_FILENAME = "基层工作动态回顾与热点展望"
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 SELECTORS = ("candidates", "action", "policy", "evidence")
 TARGET_TYPES = ("wechat-linux-container", "awada", "wecom-webhook")
@@ -38,6 +33,36 @@ class ReportLocalRules(StrictModel):
     jev: Literal["inherit", "on", "off"] = "inherit"
 
 
+class ReportTopicRules(StrictModel):
+    """Optional task-local article admission; no customer vocabulary is shipped."""
+    focusKeywords: list[str] = Field(default_factory=list, max_length=50)
+    focusMatch: Literal["any", "all"] = "any"
+    inheritSectionKeywords: bool = False
+    focusContexts: list[str] = Field(default_factory=list, max_length=50)
+    practiceKeywords: list[str] = Field(default_factory=list, max_length=50)
+    noiseKeywords: list[str] = Field(default_factory=list, max_length=50)
+    noiseScope: Literal["title", "all"] = "title"
+
+    @field_validator("focusKeywords", "focusContexts", "practiceKeywords", "noiseKeywords")
+    @classmethod
+    def clean_terms(cls, values):
+        import unicodedata
+        cleaned, seen = [], set()
+        for value in values:
+            value = unicodedata.normalize("NFKC", value).strip()
+            if not value or len(value) > 120:
+                raise ValueError("Topic terms must contain 1-120 characters")
+            if value.casefold() not in seen:
+                cleaned.append(value)
+                seen.add(value.casefold())
+        return cleaned
+
+    @property
+    def active(self):
+        return bool(self.focusKeywords or self.focusContexts or
+                    self.practiceKeywords or self.noiseKeywords)
+
+
 class ReportSection(StrictModel):
     id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
     title: str = Field(min_length=1, max_length=120)
@@ -57,6 +82,7 @@ class ReportSection(StrictModel):
 
 
 class ReportBoardOverride(StrictModel):
+    """Legacy input accepted when a profile supplies the referenced section."""
     section: str = Field(min_length=1, max_length=120)
     selector: Literal["candidates", "action", "policy", "evidence"] = "candidates"
     topN: int = Field(default=3, ge=1, le=20)
@@ -64,6 +90,22 @@ class ReportBoardOverride(StrictModel):
     purpose: str = Field(default="", max_length=4000)
     prompt: str = Field(default="", max_length=8000)
     sourceScope: Literal["inherit", "all", "own"] = "inherit"
+    topicRules: ReportTopicRules = Field(default_factory=ReportTopicRules)
+    format: Literal["four-part", "prose"] = "four-part"
+    excludeZeroRelation: bool = True
+
+
+class ReportBoard(ReportSection):
+    """One task's complete retrieval and editorial settings."""
+    selector: Literal["candidates", "action", "policy", "evidence"] = "candidates"
+    topN: int = Field(default=3, ge=1, le=20)
+    minEdges: int = Field(default=4, ge=1, le=100)
+    purpose: str = Field(default="", max_length=4000)
+    prompt: str = Field(default="", max_length=8000)
+    sourceScope: Literal["inherit", "all", "own"] = "inherit"
+    topicRules: ReportTopicRules = Field(default_factory=ReportTopicRules)
+    format: Literal["four-part", "prose"] = "four-part"
+    excludeZeroRelation: bool = True
 
 
 class ReportSchedule(StrictModel):
@@ -94,16 +136,16 @@ class ReportSchedule(StrictModel):
 
 
 class ReportTask(StrictModel):
-    enabled: bool = True
+    enabled: bool = False
     schedule: ReportSchedule
-    boards: list[ReportBoardOverride] = Field(default_factory=list, max_length=20)
+    boards: list[ReportBoard | ReportBoardOverride] = Field(default_factory=list, max_length=20)
     targetIds: list[str] = Field(default_factory=list, max_length=20)
     dryRun: bool = True
     # Weeklyreport only: deliver the generated docx alongside the text digest.
     # wechat-linux-container reports file_not_supported through the same target
     # interface, so callers never special-case target types.
     sendFile: bool = True
-    docxFilename: str = Field(default="基层工作动态回顾与热点展望_图谱版", min_length=1, max_length=120)
+    docxFilename: str = Field(default=DEFAULT_DOCX_FILENAME, min_length=1, max_length=120)
     prompt: str = Field(default="", max_length=12000)
 
     @field_validator("docxFilename")
@@ -113,6 +155,9 @@ class ReportTask(StrictModel):
         value = value.strip()
         if value.lower().endswith(".docx"):
             value = value[:-5].rstrip()
+        # Upgrade the former built-in name while preserving custom names.
+        if value == DEFAULT_DOCX_FILENAME + "_图谱版":
+            value = DEFAULT_DOCX_FILENAME
         if (not value or value in {".", ".."} or value.endswith(".") or len(value.encode("utf-8")) > 240
                 or re.search(r'[<>:"/\\|?*\x00-\x1f\x7f]', value)):
             raise ValueError("DOCX filename must be a nonempty file base name without paths or reserved characters")
@@ -120,8 +165,12 @@ class ReportTask(StrictModel):
 
     @model_validator(mode="after")
     def unique_boards(self):
-        if len({board.section for board in self.boards}) != len(self.boards):
-            raise ValueError("Each section may appear at most once per task")
+        keys = [board.id if isinstance(board, ReportBoard) else board.section for board in self.boards]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Board IDs must be unique within each task")
+        titles = [board.title for board in self.boards if isinstance(board, ReportBoard)]
+        if len(set(titles)) != len(titles):
+            raise ValueError("Board titles must be unique within each task")
         if self.enabled and not self.boards:
             raise ValueError("An enabled report task requires at least one section")
         return self
@@ -137,7 +186,19 @@ class ReportTarget(StrictModel):
     @model_validator(mode="after")
     def validate_config(self):
         if self.type == "wecom-webhook":
-            # Reserved and not implemented; stored but never sendable yet.
+            allowed = {"webhookUrl", "webhook_url", "webhookConfigured", "mentioned", "msgType"}
+            unknown = set(self.config) - allowed
+            if unknown:
+                raise ValueError(f"Unknown WeCom target fields: {sorted(unknown)}")
+            config = dict(self.config)
+            webhook = config.pop("webhook_url", "")
+            config["webhookUrl"] = validate_webhook_url(config.get("webhookUrl") or webhook or "")
+            config.pop("webhookConfigured", None)
+            config["msgType"] = config.get("msgType") or "text"
+            if config["msgType"] not in MESSAGE_TYPES:
+                raise ValueError("WeCom msgType must be text or markdown")
+            config["mentioned"] = ", ".join(parse_mentions(config.get("mentioned")))
+            self.config = config
             return self
         if self.type == "wechat-linux-container":
             allowed = {"baseUrl", "base_url", "window", "token", "configPath", "config_path",
@@ -151,13 +212,14 @@ class ReportTarget(StrictModel):
 
     def public_config(self) -> dict:
         config = dict(self.config)
-        for name in ("token", "webhookUrl", "webhook_url"):
-            value = config.pop(name, None)
-            if name == "token" and self.type == "wechat-linux-container":
-                config["tokenConfigured"] = bool(value)
-                config["tokenSuffix"] = value[-4:] if value else ""
-            elif self.type == "wecom-webhook":
-                config["webhookConfigured"] = bool(value)
+        token = config.pop("token", None)
+        webhook = config.pop("webhookUrl", None)
+        webhook_alias = config.pop("webhook_url", None)
+        if self.type == "wechat-linux-container":
+            config["tokenConfigured"] = bool(token)
+            config["tokenSuffix"] = token[-4:] if token else ""
+        elif self.type == "wecom-webhook":
+            config["webhookConfigured"] = bool(webhook or webhook_alias)
         return dict(id=self.id, type=self.type, label=self.label, enabled=self.enabled,
                     config=config)
 
@@ -165,10 +227,51 @@ class ReportTarget(StrictModel):
 class ReportProfile(StrictModel):
     id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
     name: str = Field(min_length=1, max_length=120)
+    # Retain legacy templates, including unused ones, without live board links.
     sections: list[ReportSection] = Field(default_factory=list, max_length=20)
     targets: list[ReportTarget] = Field(default_factory=list, max_length=10)
     topnews: ReportTask
     weeklyreport: ReportTask
+
+    @model_validator(mode="before")
+    @classmethod
+    def expand_legacy_sections(cls, value):
+        """Materialize legacy overlays and give each task its own nested objects."""
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        raw_sections = data.get("sections", [])
+        if not isinstance(raw_sections, list):
+            return data
+        sections = {}
+        for raw in raw_sections:
+            section = ReportSection.model_validate(raw)
+            sections[section.id] = section
+        for task_name in ("topnews", "weeklyreport"):
+            raw_task = data.get(task_name)
+            if isinstance(raw_task, ReportTask):
+                task = raw_task.model_dump()
+            elif isinstance(raw_task, dict):
+                task = dict(raw_task)
+            else:
+                continue
+            raw_boards = task.get("boards", [])
+            if not isinstance(raw_boards, list):
+                continue
+            boards = []
+            for raw_board in raw_boards:
+                raw = raw_board.model_dump() if isinstance(raw_board, StrictModel) else raw_board
+                if isinstance(raw, dict) and "section" in raw:
+                    overlay = ReportBoardOverride.model_validate(raw)
+                    section = sections.get(overlay.section)
+                    if section is None:
+                        raise ValueError(f"{task_name} references unknown section: {overlay.section}")
+                    # model_dump creates separate nested query/rule containers.
+                    raw = {**section.model_dump(), **overlay.model_dump(exclude={"section"})}
+                boards.append(raw)
+            task["boards"] = boards
+            data[task_name] = task
+        return data
 
     @model_validator(mode="after")
     def validate_profile(self):
@@ -179,9 +282,8 @@ class ReportProfile(StrictModel):
             raise ValueError("Section titles must be unique")
         for task_name in ("topnews", "weeklyreport"):
             task = getattr(self, task_name)
-            unknown = [board.section for board in task.boards if board.section not in section_ids]
-            if unknown:
-                raise ValueError(f"{task_name} references unknown sections: {unknown}")
+            if any(not isinstance(board, ReportBoard) for board in task.boards):
+                raise ValueError(f"{task_name} requires complete board settings")
             unknown_targets = [target for target in task.targetIds
                                if target not in {t.id for t in self.targets}]
             if unknown_targets:
@@ -199,7 +301,7 @@ class ReportProfile(StrictModel):
 
 @dataclass(frozen=True)
 class BoardView:
-    """Read-only merged view of one section and its task overlay."""
+    """Read-only task board with its effective source scope."""
     id: str
     title: str
     channels: tuple[str, ...]
@@ -213,6 +315,9 @@ class BoardView:
     sourceScope: str
     task: str
     profile: str
+    topicRules: ReportTopicRules = field(default_factory=ReportTopicRules)
+    format: str = "four-part"
+    excludeZeroRelation: bool = True
 
     @property
     def intent(self) -> str:
@@ -223,90 +328,55 @@ class BoardView:
         return self.query.text
 
 
-def _task(time_value: str, weekday: str | None, *boards) -> ReportTask:
-    return ReportTask(enabled=True, schedule=ReportSchedule(time=time_value, weekday=weekday),
-                      boards=list(boards))
-
-
-def _section(identifier, title, channels, purpose="", **rules) -> ReportSection:
-    return ReportSection(id=identifier, title=title, channels=channels,
-                         query=ReportQuery(territoryPreference=list(DEFAULT_TERRITORY)),
-                         localRules=ReportLocalRules(**rules))
-
-
 def default_report_profiles() -> list[ReportProfile]:
-    """Shanghai/Jing'an parity defaults; deployments replace this in config."""
-    sections = [
-        _section("party-building", "基层党建", ["party-building"]),
-        _section("economy", "经济动态", ["economy"]),
-        _section("community", "社区治理", ["community"]),
-        _section("digital", "数字社区", ["digital"]),
-        _section("policy-latest", "政策速递", ["policy-latest"]),
-    ]
-    topnews = _task("08:40", None, *[
-        ReportBoardOverride(section=section.id, selector="candidates", topN=3, minEdges=4)
-        for section in sections])
-    weekly = _task("07:50", "monday", *[
-        ReportBoardOverride(
-            section=section.id,
-            selector="action" if section.id in {"party-building", "community", "digital"} else "policy",
-            topN=2, minEdges=4)
-        for section in sections])
-    return [ReportProfile(id="default", name="Default", sections=sections,
-                          targets=[], topnews=topnews, weeklyreport=weekly)]
+    """Provide an empty workspace; users add boards before enabling tasks."""
+    return [ReportProfile(
+        id="default", name="Default",
+        topnews=ReportTask(schedule=ReportSchedule(time="08:40")),
+        weeklyreport=ReportTask(schedule=ReportSchedule(time="07:50", weekday="monday")),
+    )]
 
 
-def _source_scope(default_scope, section, override):
-    if override.sourceScope != "inherit":
-        return override.sourceScope
-    if section.query.sourceScope != "inherit":
-        return section.query.sourceScope
+def _source_scope(default_scope, board):
+    if board.sourceScope != "inherit":
+        return board.sourceScope
+    if board.query.sourceScope != "inherit":
+        return board.query.sourceScope
     return default_scope
+
+
+def _board_view(config, profile, task, board):
+    return BoardView(
+        id=board.id, title=board.title, channels=tuple(board.channels),
+        query=board.query, localRules=board.localRules,
+        selector=board.selector, topN=board.topN, minEdges=board.minEdges,
+        purpose=board.purpose, prompt=board.prompt,
+        sourceScope=_source_scope(config.queryDefaults.sourceScope, board),
+        task=task, profile=profile.id, topicRules=board.topicRules,
+        format=board.format, excludeZeroRelation=board.excludeZeroRelation)
 
 
 def board_views(config, profile_id: str, task: str) -> list[BoardView]:
     profile = next((p for p in config.reportProfiles if p.id == profile_id), None)
     if profile is None:
         raise ValueError("Report profile not configured on this client")
-    task_config = getattr(profile, task)
-    views = []
-    for board in task_config.boards:
-        section = profile.section(board.section)
-        views.append(BoardView(
-            id=section.id, title=section.title, channels=tuple(section.channels),
-            query=section.query, localRules=section.localRules,
-            selector=board.selector, topN=board.topN, minEdges=board.minEdges,
-            purpose=board.purpose, prompt=board.prompt,
-            sourceScope=_source_scope(config.queryDefaults.sourceScope, section, board),
-            task=task, profile=profile.id))
-    return views
+    return [_board_view(config, profile, task, board) for board in getattr(profile, task).boards]
 
 
 def resolve_board(config, profile_id, task, board_id, channel):
-    """Return the merged BoardView for one task/section, validating the channel."""
+    """Resolve a task-local board by stable ID or title and validate its channel."""
     profile = next((p for p in config.reportProfiles if p.id == profile_id), None)
     if profile is None:
         raise ValueError("Report profile not configured on this client")
     task_config = getattr(profile, task)
-    override = next((b for b in task_config.boards
-                     if b.section == board_id), None)
-    if override is None:
-        section = next((s for s in profile.sections
-                        if s.title == board_id), None)
-        override = next((b for b in task_config.boards
-                         if section and b.section == section.id), None)
-    if override is None:
+    board = next((b for b in task_config.boards if b.id == board_id), None)
+    if board is None:
+        board = next((b for b in task_config.boards if b.title == board_id), None)
+    if board is None:
         raise ValueError("Board is not configured for this task")
-    section = profile.section(override.section)
-    if channel not in section.channels:
+    if channel not in board.channels:
         raise ValueError("Board is not configured for this channel")
-    return profile, BoardView(
-        id=section.id, title=section.title, channels=tuple(section.channels),
-        query=section.query, localRules=section.localRules,
-        selector=override.selector, topN=override.topN, minEdges=override.minEdges,
-        purpose=override.purpose, prompt=override.prompt,
-        sourceScope=_source_scope(config.queryDefaults.sourceScope, section, override),
-        task=task, profile=profile.id), override.purpose or section.title
+    return profile, _board_view(config, profile, task, board), board.purpose or board.title
 
 
 def next_run_at(schedule: ReportSchedule, *, now: datetime | None = None) -> float:

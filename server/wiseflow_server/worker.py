@@ -9,7 +9,7 @@ import logging
 import time
 import uuid
 
-from core.wis.page_material import relevance_batches
+from core.wis.page_material import RELEVANCE_MAX_CHARS, RELEVANCE_MAX_LINKS, relevance_batches
 from llm_client import observe_usage
 from .llmuse import relevance_prompt_fingerprint, select_relevance
 from .link_publication_date import link_date_rejection
@@ -19,6 +19,7 @@ from .metrics import NodeSourceMetrics
 from .ontology import OntologyExtractor
 from .ontology_queue import OntologyQueue
 from .ontology_batch import OntologyBatch
+from .query_cache import QueryCache
 from .publication_date import TIMEZONE, check_window, extract_publication_date, window_bounds
 from .runtime_config import StoreRegistry
 
@@ -64,6 +65,7 @@ class ExtractionService:
         self._custom_ontology = ontology
         self.ontology = self.extract_ontology
         self.queue = OntologyQueue(db)
+        self.query_cache = QueryCache(self)
         self.metrics = NodeSourceMetrics(db)
         self.batch = OntologyBatch(settings, self.queue, self.ontology, chat,
                                    refresh=self.refresh_viewer if self.ontology_engine else None,
@@ -132,6 +134,7 @@ class ExtractionService:
 
     async def close(self):
         await self.batch.close()
+        self.query_cache.clear()
         if self.monitor is not None:
             await self.monitor.close()
         for engine in self.ontology_engines.values():
@@ -162,7 +165,9 @@ class ExtractionService:
         identity = ['relevance/v4', channel.id, channel.statement_fingerprint,
                     channel.rules_fingerprint, window, request.mode, identity_payload,
                     self.settings.selected_model, self.settings.fallback_model,
-                    relevance_prompt_fingerprint(window, request.mode == 'only_link')]
+                    [relevance_prompt_fingerprint(window, prompts=getattr(self.settings, 'prompts', None)),
+                     relevance_prompt_fingerprint(window, True, getattr(self.settings, 'prompts', None))],
+                    ['relevance-batches/v2', RELEVANCE_MAX_CHARS, RELEVANCE_MAX_LINKS]]
         block_publication = None
         if window:
             if publication is not None:
@@ -182,7 +187,8 @@ class ExtractionService:
                                                   self.settings.selected_model,
                                                   self.settings.fallback_model,
                                                   catalog=request.mode == 'only_link',
-                                                  block_publication=block_publication)
+                                                  block_publication=block_publication,
+                                                  prompts=getattr(self.settings, 'prompts', None))
                     selection.blockIds.extend(part.blockIds)
                     selection.linkIds.extend(part.linkIds)
             blocks, links = set(selection.blockIds), set(selection.linkIds)

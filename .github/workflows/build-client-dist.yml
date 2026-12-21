@@ -52,6 +52,22 @@ jobs:
           "$client" status
           systemctl --user is-active --quiet dsh-feishu.service
           "$OSBI_HOME/current/tools/node/bin/node" "$OSBI_HOME/current/tools/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" --version
+          for attempt in {1..30}; do
+            if test -s "$HOME/.dsh/profiles/web/dsh-feishu.patch.yml"; then break; fi
+            sleep 1
+          done
+          "$OSBI_HOME/current/.venv/bin/python" - "$OSBI_HOME/current/build-info.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          info = json.loads(Path(sys.argv[1]).read_text())
+          assert info["format"] == 2
+          assert info["bundledDshRuntime"] and info["bundledFeishuDependencies"]
+          profile = Path.home() / ".dsh/profiles/web"
+          package = json.loads((profile / "package.json").read_text())
+          assert "@deepseek-ai/dsh-acp-app" in package["dsh"]["profile"]["bundles"]
+          overlay = (profile / "dsh-feishu.patch.yml").read_text()
+          assert "acp-standard-preset" in overlay and "osbi-local" in overlay
+          PY
           printf '{"maxUrls":31}' | "$client" configure
           first_release="$(readlink "$OSBI_HOME/current")"
           bash client/install.sh --tag "$RELEASE_TAG"
@@ -72,6 +88,11 @@ jobs:
           systemctl --user start osbi-client.service dsh-feishu.service
           systemctl --user is-active --quiet osbi-client.service
           systemctl --user is-active --quiet dsh-feishu.service
+      - name: Verify relocated DSH and bridge with offline fixtures
+        run: |
+          root="$RUNNER_TEMP/osbi-client/current"
+          export PATH="$root/tools/node/bin:$PATH"
+          TEST_DSH_BIN="$root/tools/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" npm test --prefix "$root/client/dsh-feishu"
       - uses: actions/upload-artifact@v4
         with:
           name: osbi-client-ubuntu-amd64

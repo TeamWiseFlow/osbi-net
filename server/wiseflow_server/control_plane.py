@@ -143,6 +143,7 @@ class NetServices:
             await db.initialize()
             await cache.open()
             active = ExtractionService(settings, self.client.chat, db, cache)
+            active.batch.configuration_guard = getattr(self, 'configuration_guard', None)
             self.resources.push_async_callback(active.close)
             await active.metrics.ensure_schema()
             if self.control is not None:

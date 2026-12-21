@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 import json
 import logging
+from uuid import uuid4
 
 from core.wis.extraction_identity import block_channel_key
 from .models import OntologyJobReceipt
@@ -39,6 +40,7 @@ def normalise_created(value: str | None, *, end_of_day: bool = False) -> str | N
 class OntologyQueue:
     def __init__(self, db):
         self.db = db
+        self.revision = uuid4().hex
 
     async def enqueue(self, request, block, *, channel, library_id, publication=None):
         job_id = 'oq_' + block_channel_key(block.text, channel.id)
@@ -141,7 +143,11 @@ class OntologyQueue:
                 ('done' if receipt is not None else 'pending',
                  json.dumps(receipt, ensure_ascii=False) if receipt is not None else None,
                  error[:500], datetime.now(timezone.utc).isoformat(), job_id))
-        await self.db.execute_with_retry(write)
+        try:
+            await self.db.execute_with_retry(write)
+        finally:
+            # Receipt visibility changes independently of the RDF write.
+            self.revision = uuid4().hex
 
     async def counts(self, library_id=None):
         async def read(db):

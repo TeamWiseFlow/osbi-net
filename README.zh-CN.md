@@ -1,161 +1,128 @@
-# OSBI-NET
+# OSBI-Net
 
 [English](README.md) | 简体中文
 
-开源商业智能网络
+**从指定的公开信源，发现值得核实的商业情报。**
 
-OSBI-Net 将独立部署的采集客户端连接到共享情报服务器。客户端获取信源材料；
-server 提取实体与关系、保留原文证据，并按频道提供查询服务。
+> 一家车企突然要求供应商多备货，是好消息，还是风险信号？
+>
+> 2024 年 12 月，极越汽车[一夜闪崩](https://www.nbd.com.cn/articles/2024-12-11/3682943.html)。但据一位从业者[事后回忆](https://m.huxiu.com/article/3910599.html)，早在 9、10 月，极越向供应商提出的供货需求就已远超同期销售水平。单看订单，像是需求旺盛，与公开销量放在一起看，异常就浮现了。
 
-> 2024年11月，极越闪崩，背后是无数供应商的泪。但如果他们提前三个月发现极越在销量并未大幅增加的情况下突然拉升了三倍下游订单量，那么就可能辨别出风险了。
-> 这些信息并非隐秘而不可得，恰恰相反，它们都是“开源”的，只是“提炼”难度极大。这就好比在一片沙滩中找那么几粒金子碎屑……
+这正是 OSBI-Net 要解决的问题：把分散的信息关联起来，让单条消息里看不出来的风险，成为可以追查的线索。
 
-## 工作方式
+OSBI-Net（Open Source Business Intelligence Network）面向需要持续跟踪外部动态的团队。它定时获取指定公开信源的信息，用领域本体提取实体、事件和关系，把分散的线索连起来。你可以沿关联回看原文，判断哪些变化值得跟进。
 
-```text
-Sources → local client (capture, clean, assign channels) → HTTPS → shared server
-                                                               relevance selection
-Local dashboard / CLI / agent ← shared evidence queries ← ontology queue + graphs
-                   └→ local TopNews / Weeklyreport → files and optional delivery
+## 能用在哪些场景？
+
+| 应用场景 | 可以跟踪什么 |
+| --- | --- |
+| 政策动态 | 跟踪主管部门公告、政策修订和征求意见，识别与本业务相关的变化。 |
+| 行业情报 | 汇集行业公告、招投标和项目动态，发现值得进一步研究的趋势。 |
+| 竞对监测 | 持续关注指定企业的产品发布、投资、扩产及合作动向。 |
+| 供应链风险 | 把供应商公告、项目变动与区域政策放在一起看，发现需要复核的风险线索。 |
+| 科研进展 | 跟踪指定期刊、预印本或科研机构的更新，从研究主题、机构和项目之间发现联系。 |
+
+## 界面预览
+
+![OSBI-Net：情报图谱、任务设定、任务产出、消息通知](docs/ui_ref.png)
+
+*界面使用虚构演示数据。*
+
+看一个真实案例演示视频：https://b23.tv/ubnUH5X 
+
+**[直接跳到快速上手](#快速上手从一个信源开始)**
+
+## 技术特点
+
+1. **分布式采集。** 不同部门可以独立部署 Client，各自配置公开信源、采集计划和提交频道，把材料汇入共享 Server。
+2. **服务端按领域本体统一提取与存储。** Server 按配置的频道筛选材料，通过持久化队列批量处理。领域本体定义了要识别的实体及关系，使来自不同信源的事实能按同一口径进入图谱，同时保留原文片段、来源链接和发布日期。
+3. **图谱和证据作为共享服务。** 授权节点可以在工作台查看实体、关系和原文，也可通过 HTTP API、CLI 或 MCP 复用这些资料。团队可查询共享贡献或只看本节点的贡献，各自维护本地报告配置和历史。
+
+```mermaid
+flowchart LR
+    A["采购部门 Client<br/>供应商信源"] --> S["共享情报 Server<br/>原文证据 + 本体图谱"]
+    B["区域团队 Client<br/>项目与政策"] --> S
+    C["业务拓展 Client<br/>市场信源"] --> S
+    S --> R["Client 报告任务<br/>TopNews + 周综合分析"]
+    S --> Q["API / MCP<br/>企业应用与 Agent"]
 ```
 
-| 组件 | 职责 |
+各 Client 管理自己的信源和浏览器会话。Server 按预设频道选择相关材料、保留原文证据，
+并将本体提取加入持久化队列进行批处理。结果就绪后，可以在图谱页面探索实体、关系、
+
+## 快速上手：从一个信源开始
+
+1. **准备共享 Server。** 如果已有 Server，向管理员获取 HTTPS 地址和节点 Key。如果没有，先按 [Server 指南](server/README.md)和[部署指南](docs/supabase-v4-deployment.md)设置频道、领域本体、模型和接入凭据。
+2. **启动 Client。** 下列源码安装流程以已验证的 Ubuntu 22.04+（x86_64）为例；其他安装方式见 [Client 部署与使用手册](client/README.zh-CN.md)。
+
+   ```bash
+   git clone --branch dev https://github.com/TeamWiseFlow/osbi-net.git
+   cd osbi-net
+   bash client/scripts/install.sh
+   bash client/scripts/run.sh
+   ```
+
+3. **跑通第一次采集。** 打开 [信源配置](http://127.0.0.1:8781/settings)，填写 Server 地址和 Key。添加一个公开政策公告栏目或 RSS 信源，选择提交频道，手动运行一次。处理进度可在「消息通知」查看；服务端完成提取后，在「情报图谱」里打开一个实体，核对它的关系和原文证据。需要出简报时，再到「任务设定」配置 TopNews 或周报。
+
+## 两个内置任务，直接服务日常工作
+
+- **TopNews：**按自定义板块生成精选资讯简报。配置选材意图、关键词、地域和质量规则，
+  编辑模型可从最多为输出上限两倍的候选池中挑选材料。各部门可以设置不同关注点和运行时间。
+- **周综合分析报告：**结合选定证据与图谱上下文，形成专题板块和综合分析，
+  并保留跨周覆盖记录。支持生成 Markdown、Word 文档和独立导语，便于审阅与分发。
+
+在“任务设定”中配置报告模型、各任务独立的板块和 Prompt。
+两个任务均可手动或定时运行，保存本地文件，并按配置通过微信、Awada 或企业微信发送。
+企业微信群 Webhook 支持文本和文件发送。界面支持英文与简体中文。
+
+选材、产出及发送细节见[报告配置](client/README.zh-CN.md#配置报告任务)和
+[任务说明](docs/downstream-tasks.md)。
+
+## 用 API 扩展企业自己的下游任务
+
+共享证据和图谱提供 HTTP API，Client 同时提供 CLI 与 MCP 接口。
+可以将它们接入现有企业系统或各种 Agent 框架，构建自己的业务工作流，例如：
+
+| 应用方向 | 共享知识如何提供支撑 |
 | --- | --- |
-| 共享 Server | 已有频道陈述、相关性选择、发布日期门禁、持久化本体队列、Schema、图存储与证据查询。 |
-| 本地 Client | 网页／RSS／微信公众号采集、手动及定时抓取、界面、本地缓存、报告选材／写作、文件和发送。 |
-| Agent 主机 | 可选，通过共享技能／MCP 管理采集并基于证据查询。 |
+| 基于证据的问答 | 检索实体、关系和原文片段，让回答附带可核实的来源。 |
+| 研究与写作 | 为简报、资讯稿、方案和行业研究组织信源材料。 |
+| 舆情分析 | 汇集相关企业、事件与信源材料，供 Agent 进一步分析。 |
+| 业务风控 | 排查供应商、交易对手、项目和政策变化之间的关联。 |
+| 潜在客户发现 | 从扩产计划、采购需求和项目动态中寻找业务线索。 |
 
-Client 与 Server 使用独立的源码、环境和状态目录。Client 选择已有 Server 频道，
-Server 不根据材料推断或创建频道。多个频道可以共享 Schema／图谱。
-同一授权 net 的节点共享证据，本地报告方案和编辑历史独立保存。
+这些方向可通过接口扩展实现。Client 当前自带上述两个报告任务，
+并提供 DeepSeek Harness 的管理与查询集成；同一信息仓库可以继续承载更多任务，
+让不同部门复用已有的采集积累。
 
-现役 Server 是 `server/wiseflow_server`，使用 `material-extract/v4`。
-相关性选择同步返回可继续访问的链接；选中的原文 block 进入持久化队列，独立批处理本体提取。
-没有独立 info／摘要阶段。Client 不维护持久化图谱副本。
+集成入口见 [HTTP 协议](docs/client-server-contract.md)、
+[查询技能](client/skills/osbi-query/SKILL.md)和
+[CLI／Agent 指南](client/README.zh-CN.md#cli-与-agent)。
 
-## 启动 Client
+## 核心组件来自小贝：xiaobei 与 xiaobei-browser
 
-Ubuntu 22.04+ amd64 可使用 [tarball 快捷安装](client/README.zh-CN.md#快捷安装ubuntu-amd64)。
-安装完成即启动常驻 backend `osbi-client.service`，完全通过 `systemctl --user` 管理，
-同时从 npm 安装锁定的 DeepSeek Harness、启动 `dsh-feishu.service`，并将两个技能安装到 `~/.dsh/skills`。
-提供 GitHub 普通版和 AtomGit 国内版，均支持代理配置。
+**OSBI-Net 使用的核心组件来自
+[小贝 xiaobei 项目](https://github.com/TeamWiseFlow/xiaobei)。**
+其中，托管浏览器基于小贝的 **xiaobei-browser** 浏览器栈适配，底层使用 Camoufox，
+支持持久化浏览器身份与会话，并在采集需要协助时提供可见的人工交互。
 
-在 Client 主机的仓库根目录执行：
-
-```bash
-git clone --branch dev https://github.com/TeamWiseFlow/osbi-net.git
-cd osbi-net
-bash client/scripts/install.sh
-bash client/scripts/run.sh
-```
-
-打开 **http://127.0.0.1:8781/settings**，填写共享 Server 的 HTTPS 地址和客户／节点 Key，
-添加信源并选择提交频道。安装脚本安装 Python 依赖、构建浏览器并校验资源，
-复用合格的运行时或在仓库内安装锁定版本。有头浏览器需要图形会话。
-已验证 Linux x86_64，原生 Windows／macOS 运行尚未验证。
-
-Dashboard **默认英文**，可在页头切换为 **简体中文**，切换时保留未保存的输入。
-TopNews 的 **加油站** 在英文界面中为 **Do you Know**。
-语言偏好按浏览器保存，不改写证据原文、用户配置名称和报告内容。
-
-| 页面 | 用途 |
-| --- | --- |
-| `/settings` 信源配置 | Server 接入、网页／RSS／公众号信源、多个每日抓取时刻、间隔备选、浏览器偏好及视觉模型。 |
-| `/graph` 情报图谱 | 搜索实体，查看关系、路径和原文证据。 |
-| `/query` 查询设置 | 共享／本节点来源范围、可选 Jev 后置过滤、本地报告／查询模型。 |
-| `/tasks` 任务设定 | 方案、共享 Sections、任务板块／Prompt、报告调度、输出文案及 DOCX 文件名。 |
-| `/reports` 任务产出 | 手动报告、最近文件／运行日志和发送目标。 |
-| `/notifications` 消息通知 | 采集进度及人工待办。 |
-
-每个信源可配置多个每日 `HH:MM` 抓取时间和时区。常驻 backend 自动将到期信源加入队列，
-不重叠运行同一信源。每日时间表优先于分钟间隔；没有时间表、且间隔为 `0` 时只手动运行。
-信源抓取与报告生成各自独立调度。
-
-TopNews／Weeklyreport 支持手动和定时生成。在“查询设置”配置本地写作模型，
-默认为 `http://127.0.0.1:9997/v1` 的 `xin_local`；安装程序不安装模型服务器。
-模型失败回退到确定性格式化。Dry-run 仍保存本地文件；实际发送需要配置并启用目标，且关闭 Dry-run。
-wechat-linux-container 支持文本，Awada 支持文本／文件，企业微信 hook 尚未实现。
-
-Weeklyreport 的 **DOCX 文件名** 按方案配置，每次固定追加 `_{YYYYMMDD}.docx`，
-例如 `部门周报_20261125.docx`，日期为生成当天。名称适用于本地文件、列表、下载和发送；
-Markdown／导语 TXT 保持原文件名规则。
-
-完整 Client 手册：**[English](client/README.md)** · **[简体中文](client/README.zh-CN.md)**，
-涵盖环境要求、公众号依赖、首次配置、调度、报告、CLI／Agent、缓存、升级与排障。
+OSBI-Net 将这些核心组件用于独立的 Client／Server 系统，面向多节点信息采集和共享本体情报场景。
+依赖与浏览器资源的来源说明见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## 可选微信模块
 
-[WX_CONTAINER](WX_CONTAINER/README.md) 仅公开部署模板。微信模块的实现源码和容器镜像
-不公开，仅向有微信公众号或微信群信息获取需求的用户授权开放。
-感兴趣请联系：[zm.zhao@foxmail.com](mailto:zm.zhao@foxmail.com)。
+[WX_CONTAINER](WX_CONTAINER/README.md) 提供可选微信采集模块的部署模板。
+其实现源码与容器镜像不公开，需要授权；公开模板不含凭据，也不授予镜像访问权限。
+欢迎联系我们交流接入和部署需求。
 
-公开模板不含登录凭据，也不授予镜像访问权限。镜像地址和 Registry 授权另行提供；
-部署模板随 OSBI-Net 一起发布，无需配置私有 Git 服务器的 SSH Key。
-获得授权后，复制 `.env.example` 为 `.env`、`config.example.toml` 为 `config.toml`，
-填写授权镜像地址和自己的 API Token，登录 Registry 后运行 `docker compose up -d`。
+## 私有化部署与企业集成咨询
 
-## 运行共享 Server
+**欢迎联系我们进行私有化部署咨询：
+[35252986@qq.com](mailto:35252986@qq.com)**。
 
-在独立 Server 主机使用 Python 3.12+，仅安装 server extra：
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -c requirements.lock -e '.[server]'
-export OSBI_CONFIG_FILE=/path/to/private/runtime.yaml
-.venv/bin/python -m wiseflow_server --host 127.0.0.1 --port 8078
-```
-
-参考 [`server/config/example/runtime.yaml`](server/config/example/runtime.yaml) 在仓库外准备配置，
-按部署设置模型凭据、存储／Schema／种子路径、频道、鉴权和批处理时间；路径应适配私有配置位置。
-远程 Client 通过 HTTPS 反向代理访问，应用默认只监听 loopback。
-Server 不需要 Node／浏览器或 Agent 主机。
-
-Supabase 托管鉴权将 Key 关联到 net 和节点，每次鉴权检查吊销、过期和 net 启用状态。
-配置和任务监控见[现役 v4 部署](docs/supabase-v4-deployment.md)。
-部署专用 Schema、种子、凭据和状态留在公开仓库外，停服后再做一致性备份。
-不要使用已退役的 `osbi_server` CLI、8780 说明或旧 info／routing 模型配置。
-
-每个链接必须包含 Client 分类的 `content`／`unknown`／`navigation` role。
-Server 优先符合条件的正文入口并限制导航数量，不放宽正文日期门禁。
-详见[链接选择](docs/link-selection.md)和[HTTP 协议](docs/client-server-contract.md)。
-
-## CLI 与可选 Agent 集成
-
-Client backend 常驻后：
-
-```bash
-.venv/bin/osbi-client status
-.venv/bin/osbi-client run source-1
-.venv/bin/osbi-client runs
-.venv/bin/osbi-client channels
-.venv/bin/osbi-client query economy ENTITY_NAME
-```
-
-DeepSeek Harness 已有管理／查询适配器：
-
-```bash
-bash client/scripts/install.sh --agent dsh
-# In another terminal after starting the backend:
-bash client/scripts/deepseek-harness/run.sh
-```
-
-DSH 主机仅在首次显式启动时下载，其他 Agent 平台适配目录目前为占位。
-Dashboard／CLI／MCP 共用常驻 backend 与浏览器。
-Agent 凭据、OSBI 客户 Key 和模型服务凭据分别配置。
-
-## 目录结构
-
-```text
-server/wiseflow_server/    Active v4 server
-server/config/example/    Public bootstrap configuration
-server/deploy/            Deployment/monitoring SQL and templates
-client/backend/           Python client and managed browser
-client/scripts/           Installer, runtime helpers and host adapters
-client/skills/            Shared management/query skills
-contracts/                Shared transport and utility library
-docs/                     Current usage and protocol documentation
-WX_CONTAINER/             Templates for the optional private WeChat module
-```
+可以告诉我们您的部门结构、信源类型和计划开展的下游任务，
+共同讨论部署架构、部门／节点接入、领域本体配置、采集流程，
+以及与企业现有应用、Agent 框架的集成方案。
 
 ## 部署前须知：原文存储、知识产权与责任声明
 
@@ -177,13 +144,14 @@ WX_CONTAINER/             Templates for the optional private WeChat module
 应充分考虑原文内容的存储与处理。本声明补充现有 [LICENSE](LICENSE)，不替代其条款，
 也不排除适用法律规定不得排除的责任。
 
+
 ## 文档
 
 - [Client 部署与使用手册 — English](client/README.md)
 - [Client 部署与使用手册 — 简体中文](client/README.zh-CN.md)
+- [共享 Server](server/README.md)
 - [安装和运行](docs/running.md)
-- [v4 鉴权与运维](docs/supabase-v4-deployment.md)
+- [鉴权与部署](docs/supabase-v4-deployment.md)
 - [Client／Server HTTP 协议](docs/client-server-contract.md)
 - [本地报告任务](docs/downstream-tasks.md)
-- [链接 role 与选择](docs/link-selection.md)
-- [公共协议库](contracts/README.md)
+- [Agent 查询技能](client/skills/osbi-query/SKILL.md)

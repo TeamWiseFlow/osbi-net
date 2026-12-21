@@ -20,7 +20,7 @@ async def settings() -> dict:
 
 @mcp.tool()
 async def configure(update: dict[str, Any]) -> dict:
-    """Patch settings; reportProfiles carries sections/tasks/schedules/targets. Secrets are write-only."""
+    """Patch settings; reportProfiles carries independent task boards/schedules/targets. Secrets are write-only."""
     return await call("PATCH", "/api/config", update)
 
 

@@ -84,7 +84,7 @@ Defaults below are model defaults; keep saved values unless changing them.
 | `browserConcurrency` | Derived, read-only page capacity: max(6, distinct sources[].profile IDs), including idle configured profiles. Several sources sharing an ID count once. Legacy saved values are normalized and do not override this formula. Domain limits can reduce actual concurrency. |
 | `domainConcurrency.defaultConcurrency` | Concurrent pages per normalized base domain across all profiles, 1–100, default 1. |
 | `domainConcurrency.domains` | Domain-to-limit overrides, e.g. `{"gov.cn":3,"mp.weixin.qq.com":2}`. Keys normalize to base domains; the WeChat article domain is separate from `qq.com`. Preserve other overrides. |
-| `timeoutSeconds` | Shared-server/RSS HTTP request timeout, 10–300 seconds, default 60. Browser and model operations have their own timeout rules. |
+| `timeoutSeconds` | Shared-server/RSS HTTP request timeout, 10–300 seconds, default 300. Browser and model operations have their own timeout rules. |
 | `headless` | Legacy input, normalized to true. New profile rounds start headless; verification automatically uses the same profile visibly in serial mode. |
 | `submissionConcurrency` | Concurrent client submissions, 1–32, default 4; independent of browser page capacity. |
 | `maxPendingSubmissions` | Pause new page admission at this pending submission count, 1–2000, default 100. |
@@ -176,8 +176,17 @@ stable CSS selectors for saved workflows; snapshot refs are session-specific.
 An `mp` source needs a separately deployed, logged-in `wechat-linux-container`
 and access to its database/key files. In the backend environment,
 `WECHAT_LINUX_CONTAINER_CONTAINER` selects the Docker name (default
-`wechat-linux-container`), `WECHAT_LINUX_CONTAINER_WX_USER_DIR` the user directory
-inside it, and `WECHAT_LINUX_CONTAINER_KEYS_FILE` the key JSON path inside it.
+`wechat-linux-container`). Standard deployments only need the container started
+and WeChat logged in: the client automatically scans all account directories in
+`/home/wechat/Documents/xwechat_files` and the legacy
+`/home/wechat/.local/share/weixin/data`, selecting the newest message directory
+among accounts with `db_storage/message/biz_message_0.db`. It does not require a
+`wxid_` prefix. `WECHAT_LINUX_CONTAINER_WX_USER_DIR` optionally overrides discovery
+for a nonstandard layout or a specific account; its value is the container path
+above `db_storage`. Unset/empty enables discovery; remove stale overrides rather
+than asking users to configure account paths for normal deployments.
+`WECHAT_LINUX_CONTAINER_KEYS_FILE` overrides the key JSON path inside the container
+(default `/home/wechat/.xwechat/wechat_keys.json`).
 These are environment variables, not `configure` fields. `OSBI_MP_WINDOW_HOURS`
 can set a positive integer catalog lookback; otherwise it is at least 24 h
 (interval-based lookback includes a 2 h overlap). Catalog reuse is fixed at
@@ -197,59 +206,85 @@ its own `apiKey`. Explain what content goes to an endpoint when configuring it.
 | `jev.baseUrl` / `apiKey` / `model` | Decision endpoint, write-only provider key, model ID. Defaults: `https://api.typesafe.ai/v1`, empty key, `jev-latest`. |
 | `jev.postQuery` | Enables decisions after retrieval when the service is enabled, default true. |
 | `jev.discardConfidence` | Minimum confidence for a discard decision, 0–1, default 0.8; low confidence or unavailable decisions keep material. |
-| `jev.timeoutSeconds` | Decision request timeout, 1–120 seconds, default 20. |
+| `jev.timeoutSeconds` | Decision request timeout, 1–600 seconds, default 300. |
 | `vision.enabled` | Body-image text recognition, default false. Sends image URLs to the configured vision model service. |
-| `vision.baseUrl` / `apiKey` | OpenAI-compatible vision endpoint and write-only key; defaults `https://api.siliconflow.cn/v1`, empty key. |
-| `vision.model` | Primary model, default `Qwen/Qwen3-VL-32B-Instruct`. |
-| `vision.fallbackModel` / `extraModel` | Second/third models after failures; defaults `Qwen/Qwen3-VL-30B-A3B-Instruct`, `zai-org/GLM-4.5V`. Empty disables that fallback. Invalid images stop the chain. |
-| `vision.concurrency` / `timeoutSeconds` | Concurrent recognitions 1–6 (default 3); per-model timeout including retries, 10–600 seconds (default 240). |
-| `reportLlm.enabled` | Report editor/writer model, default true. Independent of the agent host's model. Disabled/unavailable models use deterministic fallbacks. |
-| `reportLlm.baseUrl` / `apiKey` / `model` | OpenAI-compatible report endpoint, write-only key, model ID. Defaults `http://127.0.0.1:9997/v1`, empty key, `xin_local`. Deploy the model service separately. |
-| `reportLlm.timeoutSeconds` | Report request timeout, 10–600 seconds, default 240. Evidence and report prompts go to this endpoint. |
+| `vision.baseUrl` / `apiKey` | OpenAI-compatible vision endpoint and write-only key; both start empty. Supply an endpoint before enabling recognition. |
+| `vision.model` | Primary model, initially empty; required when enabled. |
+| `vision.fallbackModel` / `extraModel` | Second/third models after failures; both initially empty. Empty disables that fallback. Invalid images stop the chain. |
+| `vision.concurrency` / `timeoutSeconds` | Concurrent recognitions 1–6 (default 3); per-model timeout including retries, 10–600 seconds (default 300). |
+| `reportLlm.enabled` | Report editor/writer model, default false. Independent of the agent host's model. Disabled/unavailable models use deterministic fallbacks. |
+| `reportLlm.baseUrl` / `apiKey` / `model` | OpenAI-compatible report endpoint, write-only key, model ID. All initially empty; endpoint and model are required when enabled. Deploy the model service separately. |
+| `reportLlm.timeoutSeconds` | Report request timeout, 10–600 seconds, default 300; configured on Tasks. Evidence and report prompts go to this endpoint. |
 
-## Report profiles, sections and tasks
+Model/request defaults are 300 seconds. `OSBI_MODEL_TIMEOUT_SECONDS` in the process
+environment overrides saved waits for report models, Jev, vision, shared-server
+reads and CLI/MCP local API calls. Component overrides take precedence:
+`OSBI_REPORT_LLM_TIMEOUT_SECONDS`, `OSBI_JEV_TIMEOUT_SECONDS`,
+`OSBI_VISION_TIMEOUT_SECONDS`, `OSBI_VISION_PAGE_TIMEOUT_SECONDS`,
+`OSBI_SERVER_READ_TIMEOUT_SECONDS`, `OSBI_SELECTION_READ_TIMEOUT_SECONDS`, and
+`OSBI_LOCAL_API_TIMEOUT_SECONDS`. The selection-read override wins over the
+server-read override. The page budget applies only when explicitly set and is
+independent of model waits; otherwise queued images and fallback models can
+complete their bounded attempts. Values
+must be positive finite seconds; blank values are ignored and invalid nonblank
+values rejected. Overrides do not rewrite saved settings. The Server uses
+`WISEFLOW_LLM_TIMEOUT` ahead of the common variable. Set CLI/MCP variables in that
+process too; a shell export does not update an already-running systemd service.
+Report stages no longer supply their own shorter timeout overrides.
+
+## Report profiles and independent task boards
 
 `reportProfiles[]` stores client-local interests. Each profile has a stable `id`,
-display `name`, `sections`, `targets`, `topnews` and `weeklyreport`. Profile,
-section and target IDs use letters/digits/`_`/`-`, start with an alphanumeric and
-are at most 64 characters. Use distinct profile IDs for departments; preserve
-other profiles. Limits: 30 profiles; 20 sections and 10 targets per profile;
-20 boards/target references per task.
+display `name`, `targets`, `topnews` and `weeklyreport`. Each task owns complete
+boards with `id`, `title`, `channels`, `query` and `localRules`. Profile, board and
+target IDs use letters/digits/`_`/`-`, start with an alphanumeric and are at most
+64 characters. Limits: 30 profiles, 10 targets per profile, 20 boards/target
+references per task. Board IDs and titles must each be unique within their task;
+the same ID may appear independently in both tasks.
 
-Sections are shared templates; tasks overlay them by section ID. Changing a
-section affects both tasks that use it. Change the overlay when only one task's
-item count, purpose, prompt or scope should differ.
+Fresh profiles have no boards and both tasks start disabled. The Tasks page contains
+the report model editor, independent board editors, schedules and delivery. Default source
+scope and Jev stay in Query settings and apply to API queries too. Copying a board
+is a one-time copy, not a live reference. Legacy `sections` plus `boards[].section`
+inputs are accepted and materialized into full boards while retaining IDs, effective
+rules, task prompts/schedules/targets and archived unused sections. Read config
+before editing; returned boards are canonical and must be edited directly.
+`sections` is legacy archive data and no longer controls existing boards.
 
-| `sections[]` field | Meaning |
+| Board field (`topnews.boards[]` / `weeklyreport.boards[]`) | Meaning |
 | --- | --- |
-| `id` / `title` | Stable reference ID and output heading. IDs and titles must each be unique within the profile. |
-| `channels` | 1–8 unique existing server channels merged for backend-generated reports. Sections may combine/share channels. |
+| `id` / `title` | Stable history/reference ID and output heading, unique within each task. |
+| `channels` | 1–8 unique existing server channels merged for backend-generated reports. |
 | `query.text` | Literal case-insensitive substring in evidence title/body, at most 1000 characters; not a semantic relevance prompt. Empty adds no text filter. |
 | `query.entityUris` | Up to 500 graph entity URIs; keeps evidence involving any listed entity. Use discovered URIs, not `article:` item references. |
 | `query.contentTypes` | Up to 20 content-type labels returned by evidence, matching any listed label. Empty accepts all; these are not ontology classes. |
 | `query.territoryPreference` | Up to 20 territory names matched against evidence entities; default empty. |
 | `query.territoryMode` | `prefer` (default) ranks territorial matches higher; `only` requires a match when preferences are nonempty. |
 | `query.sourceScope` | `inherit` (default), `all` or `own`. Inherit uses the global query default. |
-| `localRules.keywords` | Local title/body inclusion substrings; any match passes, empty allows all. Up to 50. Applied by backend report generation after retrieval. |
+| `localRules.keywords` | Local article title/body include terms; any match passes, empty allows all. Up to 50. Applied after retrieval across all returned article blocks, with Unicode normalization and Latin word boundaries. Weekly board topic rules may replace this include list. |
 | `localRules.excludeKeywords` | Local title/body exclusion substrings; any match discards. Up to 50. |
 | `localRules.leaderBoost` / `localityPenalty` | Enable leader priority / nonlocal-leader penalty in local report ranking, each default true. Do not change shared graph admission. |
 | `localRules.jev` | `inherit` (default), `on` or `off` for optional local filtering. `off` bypasses it; `on` still requires global `jev.enabled` and `postQuery`. |
 
 | Task field (`topnews` / `weeklyreport`) | Meaning |
 | --- | --- |
-| `enabled` | Automatic generation switch, default true. Enabled tasks require at least one board. Manual report endpoints can still run a disabled task. |
+| `enabled` | Automatic generation switch, default false. Enabled tasks require at least one board. Manual report endpoints can still run a disabled task with configured boards. |
 | `schedule.time` | One `HH:MM` generation time; not source capture times. Default profiles use TopNews `08:40`, Weeklyreport `07:50`. |
 | `schedule.weekday` | Lowercase `monday`…`sunday`, or null for daily. Default Weeklyreport is Monday; TopNews is daily. |
 | `schedule.timezone` | IANA zone, default `Asia/Shanghai`. Collect sources early enough for server batch processing before generation. |
-| `boards` | Ordered section overlays; each section appears at most once per task. Order defines report section order. |
-| `boards[].section` | Reference to a configured section ID. |
+| `boards` | Ordered complete task-local boards. Order defines report section order. |
+| `boards[].id` | Stable task-local board ID; legacy `section` inputs are accepted only with a matching archived section. |
 | `boards[].selector` | `candidates`: TopNews editorial pool; `action`: weekly action networks; `policy`: policy/action chains; `evidence`: generic originals. Default `candidates`. Specialized selectors depend on available schema data. |
-| `boards[].topN` | Requested maximum items, 1–20, default 3; insufficient evidence may yield fewer. |
+| `boards[].topN` | Requested maximum items, 1–20, default 3. Full TopNews gives its editor up to twice this count; a valid empty selection stays empty. |
+| `boards[].excludeZeroRelation` | Full TopNews generation only: exclude articles marked `zero_relation`, default true. False admits them while retaining other quality filters and the existing target-leader exception. |
 | `boards[].minEdges` | Minimum supporting relations for action-network candidates, 1–100, default 4; not an evidence-page limit. |
-| `boards[].purpose` | Local writing intent/optional Jev intent, at most 4000 characters. Does not become shared-server relevance or automatic topical filtering. |
+| `boards[].purpose` | Local TopNews editor/weekly writer intent and optional Jev intent, at most 4000 characters. Does not become shared-server relevance or automatic topical filtering. |
 | `boards[].prompt` | Board-level writer/editor prompt override, at most 8000 characters. |
-| `boards[].sourceScope` | `inherit` (default), `all` or `own`. Resolution: explicit board scope → explicit section scope → `queryDefaults.sourceScope`. |
-| `prompt` | Task-level prompt override, at most 12000 characters. TopNews uses it for the Do you Know fact editor; Weeklyreport uses it for analysis. Empty keeps the built-in prompt. |
+| `boards[].sourceScope` | `inherit` (default), `all` or `own`. Resolution: explicit board scope → board query scope → `queryDefaults.sourceScope`. The UI clears the query override when scope changes. |
+| `boards[].topicRules` | Weekly-only article rules; all word lists start empty. `focusKeywords` requires any/all terms (`focusMatch`); `focusContexts` and `practiceKeywords` each require one match when configured. `noiseKeywords` hard-excludes title matches by default, or title/body with `noiseScope: all`. Each list allows 50 terms of 1–120 characters. Topic score precedes graph/locality tie-breakers and supports sparse graphs. |
+| `boards[].topicRules.inheritSectionKeywords` | Default false: an active weekly topic rule replaces this board's include keywords; true requires both. Its exclusions remain active. TopNews is unchanged. |
+| `boards[].format` | Weekly writing format: `four-part` (default) or `prose`. Known field labels stay Normal paragraphs; topic titles are Heading 3. Custom prompts remain full overrides. |
+| `prompt` | Task-level prompt override, at most 12000 characters. TopNews uses it for the Do you Know fact editor; Weeklyreport uses it for one combined relations/analysis/digest call after board drafts, requiring `<relations>`, `<analysis>`, `<digest>` tags. Empty keeps the built-in prompt. |
 | `targetIds` | IDs of profile-level targets used by this task. Empty means no delivery destinations. |
 | `dryRun` | Default true: generate/save without sending. False permits delivery to the task's enabled targets when a report runs. |
 | `sendFile` | Weeklyreport-only behavior, default true: also deliver DOCX when sending is enabled. Does not control DOCX creation; TopNews ignores it. |
@@ -257,10 +292,19 @@ item count, purpose, prompt or scope should differ.
 
 Same DOCX base/date overwrite the same file; use distinct bases for profiles
 whose files must coexist. Markdown and introduction TXT keep their existing
-naming rules. A DOCX failure can leave usable Markdown/TXT. Outputs, publisher
+naming rules. The digest is excluded from Markdown and DOCX, and remains in
+TXT/messages. The default DOCX base omits the former edition suffix; the former
+built-in name upgrades automatically while custom names remain. A DOCX failure can leave usable Markdown/TXT. Outputs, publisher
 penalties and report ledgers live in `<client-state>/reports/`; selection/coverage
 history also uses the local database. Dry-run still updates local artifacts and
 ledgers; it is a delivery switch, not a side-effect-free preview.
+
+Use the full weekly generator for topic rules. Query-time lightweight selection
+helpers do not execute the full report pipeline. Topic rules are literal matching,
+so use context/practice groups for extra conditions. Aggregate analysis/digest use
+only selected evidence from written boards; writer-declined boards are not recorded
+in coverage. No substantive focus yields an explicit empty report, never an unrelated
+material overview. Run results include `topicSelection` term hits and rejection counts.
 
 For “only our contributions, three items at 09:00, weekly Word name Research”,
 edit the intended profile's board `sourceScope`/`topN`, task `schedule.time`, and
@@ -271,9 +315,8 @@ evidence. See `osbi-query` for limitations of lightweight selection tools.
 
 ## Node wording and locality rules
 
-`nodeRules` affects local wording/ranking. Defaults reproduce the Shanghai/Jing'an/
-Linfen Road preset; configure the actual jurisdiction for a new node, including
-section territories. These do not change node identity, channels or schemas.
+`nodeRules` affects local wording/ranking. Node name and jurisdiction fields start
+empty; configure the actual jurisdiction and section territories when needed. These do not change node identity, channels or schemas.
 
 | Field | Meaning |
 | --- | --- |
@@ -282,10 +325,10 @@ section territories. These do not change node identity, channels or schemas.
 | `leaderBoost` / `localityPenalty` | Node-wide leader score boost / non-target leader penalty switches, both default true. Section switches can suppress their use. |
 | `genericEntityNames` | Replace generic-name set excluded from meaningful entity scoring; empty retains built-in rules. |
 | `localityScore` | Replace locality score map; empty retains built-in rules. Tier keys: `target`, `shanghai` (city tier), `other_district`, `other_province`, `national`, `unknown`, with integer scores. Supply the whole intended map. |
-| `relationHints` | Territory clues for local policy/action relation scoring; empty retains built-in clues. |
+| `relationHints` | Territory clues for local policy/action relation scoring; empty uses configured city/district/street, with no preset territory. |
 | `leaderOverrides` | Advanced recognized lists below; unknown keys are not applied. Empty retains built-in rules. |
 | `topnewsShout` / `topnewsSuffix` | Opening shout / trailing help text for TopNews delivery; empty uses default copy. |
-| `weeklyIntro` | Weekly delivery introduction. Supports `{date}` and `{digest}`; empty uses default copy. |
+| `weeklyIntro` | Weekly delivery introduction wrapping the generated digest. Supports `{date}` and `{digest}`; empty uses default copy. Does not control digest generation. |
 
 Recognized `leaderOverrides` keys contain lists of strings:
 
@@ -316,7 +359,7 @@ Each `targets[]` entry has stable `id`, `type`, display `label`, `enabled`
 | --- | --- |
 | `wechat-linux-container` | `baseUrl`: HTTP API base, default `http://127.0.0.1:8899`; `window`: exact destination chat/group name; `token`: write-only API Bearer token; `configPath`: optional private provider JSON. Text only; DOCX returns `file_not_supported`. |
 | `awada` | `configPath`: private Awada relay/publisher JSON; `channelId`: text destination; `fileChannelId`: file destination, falls back to `channelId`. IDs are strings. Supports text/files. Set an explicit destination rather than relying on development defaults. |
-| `wecom-webhook` | Reserved settings include write-only `webhookUrl`, `mentioned`, `msgType`; sending returns `not_implemented`. Do not present it as working delivery. |
+| `wecom-webhook` | `webhookUrl`: write-only official HTTPS group webhook URL; `msgType`: `text` (default) or `markdown`; `mentioned`: comma-separated member user IDs or `@all` (a string list is also accepted). Supports summaries and weekly DOCX files to the same group. No custom app or receiving endpoint is needed. |
 
 For `wechat-linux-container`, nonempty target values override environment/file
 defaults. Otherwise resolution is `WECHAT_LINUX_CONTAINER_BASE_URL`,
@@ -326,6 +369,19 @@ loopback/empty defaults. Missing token/window skips sending. `base_url` and
 `config_path` are accepted target aliases; Awada also accepts `channel_id` and
 `file_channel_id`. Prefer camelCase. Readback masks secrets using
 `tokenConfigured`/`tokenSuffix` or `webhookConfigured`.
+
+WeCom also accepts `webhook_url`; prefer `webhookUrl`. Blank/omitted credentials
+keep the stored value for the same target ID and type. Remove a target to delete
+its credential. Saving does not send a test message. Enable the target, select
+it in `targetIds`, turn off task dry-run for intended delivery, and set weekly
+`sendFile: true` for DOCX attachments. Plain text/Markdown split at 2048/4096 UTF-8
+bytes, with mentions only in the first part. The backend shares a rolling
+20-message/minute budget per webhook across targets and text/file sends. Other
+clients using the same webhook consume the provider's quota independently.
+Files must be >5 bytes and <=20 MiB; upload and send use the same webhook.
+Provider errors and partial sends return `sent: false`; `partsSent`/`partsTotal`
+describe text progress. Sends are not retried automatically, including timeouts
+where provider acceptance is unknown. Check the group before a manual retry.
 
 ## Monitor and interact
 
@@ -365,8 +421,22 @@ job = asyncio.run(call_local(
 
 Use actual state/URL/profile/dates. `call_local` handles the token/write header.
 `send:false` explicitly generates without delivery; omitted `send` uses task
-`dryRun`, and `send:true` overrides it for real delivery. Omitted dates use
-yesterday→today for TopNews or seven days before today→today for Weeklyreport.
+`dryRun`, and `send:true` overrides it for real delivery. For TopNews, omitted or
+blank `fromDate` automatically tries one-, two-, then three-day lookbacks from
+`toDate` (today when omitted), independently per board until twice its effective
+output limit qualifies after filtering and deduplication. Use available candidates
+after the third window. Dates are inclusive; explicit `fromDate` stays fixed.
+`boardWindows` in results/logs records actual ranges and candidate/target counts.
+TopNews removes previously reported stories before pool limits and widening.
+Its permanent local database history is shared across this client's profiles and
+boards, never across clients. A successfully saved daily TXT counts as coverage,
+including `send:false`/dry-run or failed delivery. Candidate-only selection does
+not consume stories. Existing daily TXT files are imported automatically; deleting
+outputs or resetting publisher penalties does not clear history. Source URLs and
+merged duplicates match without expiry; titles and specific event names also
+match on the same publication day. `topnewsHistory` returns recorded/imported
+item counts. The Do you Know send ledger remains separate.
+Weeklyreport defaults to seven days before today→today.
 `useLlm` defaults true; Weeklyreport `sendFile` overrides file delivery for that
 run. TopNews also accepts `topN`, `recordPenalty`, `didYouKnow`. Do not invent
 CLI/MCP generation tools.

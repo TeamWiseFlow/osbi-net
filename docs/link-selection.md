@@ -22,6 +22,29 @@ to obtain the latest content, after relevant content and unknown links. A missin
 publication date on a content link is not a reason to replace it with navigation.
 Role is classification metadata, not source content or an instruction.
 
+The client excludes known attachment suffixes (including `.wp` and `.docx`)
+before submitting candidates and before following selected URLs, including URLs
+restored from older submissions. Matching uses the decoded path suffix, ignoring
+case, queries and fragments; it does not block entire `/cmsres/` directories.
+
+Each page/channel remains a single `material-extract/v4` request. The server
+splits relevance input at 50 links or the existing 12,000-character budget,
+whichever is reached first. Original blocks are never fragmented or repeated
+across batches, and candidate IDs, text, context and roles remain unchanged.
+For example, 101 short links use batches of 50, 50 and 1. The server combines all
+batch selections before applying date and role policies or enqueueing body blocks;
+a failed batch rejects the selection without caching a partial result. Batching
+policy participates in the relevance-cache identity, invalidating selections
+from the previous policy without changing material or ontology identities. Local
+client submission caches retain their existing expiry; setting
+`submissionCache.ttlSeconds` to 0 bypasses local reuse for a fresh run.
+
+Each batch without body blocks uses catalog guidance, including link-only
+batches from a `both` request and channels without a date window. The prompt
+requires empty `blockIds`, permits necessary navigation entry points, and treats
+an empty selection as valid. Original candidates and local URL mappings remain
+intact; this does not turn missing body text into a capture or selection error.
+
 After all relevance batches are combined, the server preserves the model's link
 order and applies the existing per-link publication-date filter. It then:
 
@@ -52,13 +75,15 @@ gate before entering the ontology queue.
 ## Invalid output recovery and errors
 
 Every relevance batch validates block and link IDs against its own candidate
-sets. An out-of-batch ID triggers one additional attempt on that model with a
-correction instruction and the original candidates. The invalid answer is never
+sets. An out-of-batch ID or invalid JSON/selection structure triggers one
+additional attempt on that model with a correction instruction, explicit allowed
+ID sets and the original candidates. Both error types share that single retry.
+The invalid answer is never
 accepted or cached. If the second answer is still invalid, the existing fallback
 chain continues. Distinct model names are deduplicated: identical primary and
 fallback names allow at most two attempts; two distinct models allow at most
-four. This extra attempt applies only to invalid IDs, not transport failures,
-model deadlines, malformed JSON, or task cancellation. Each actual attempt and
+four. Transport failures, model deadlines and task cancellation receive no extra
+validation retry. Each actual attempt and
 its returned token usage remain part of the job's usage totals.
 
 The synchronous response still uses `errors[].stage = "selection"` for a failed
@@ -68,6 +93,14 @@ monitor `error_code` uses the same value. Codes are `invalid_selection_ids`,
 or `selection_failed`. Existing `stage`, `message`, and date-gate behavior remain
 available; successful recovered jobs have no error. Historical jobs are not
 rewritten. Error metadata contains no candidate text or raw model answer.
+
+A client marks only the failed material's outbox row `failed`, retains its stage
+errors, and removes its submission-cache reservation. Other captures and
+submissions continue, including links discovered by successful sibling materials
+and other channels for the same page. HTTP 400/409/422 material rejections follow
+the same isolation rule. Once all remaining work finishes, a run with failed
+materials ends as `failed` with the recorded error; successful results and queued
+ontology jobs are preserved. This does not automatically replay historical runs.
 
 The client has a separate material-extract read timeout, default 300 seconds,
 while its general network timeout remains unchanged. Waiting for a response may

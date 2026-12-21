@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import httpx
+from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS, MODEL_TIMEOUT_ENV, resolve_timeout_seconds
 
 
 def local_credentials(data_dir):
@@ -27,7 +28,8 @@ async def call_local(data_dir, base_url, method, path, body=None):
     if p.hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise ValueError("Local backend URL must use loopback")
     key = local_credentials(data_dir)
-    async with httpx.AsyncClient(timeout=80, trust_env=False) as client:
+    timeout = resolve_timeout_seconds(DEFAULT_TIMEOUT_SECONDS, 'OSBI_LOCAL_API_TIMEOUT_SECONDS', MODEL_TIMEOUT_ENV)
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
         response = await client.request(method, base_url.rstrip("/") + path, json=body,
                                         headers={"Authorization": "Bearer " + key, "X-OSBI-Local": "1"})
     if not response.is_success:
@@ -48,7 +50,7 @@ def main():
     serve.add_argument("--port", type=int, default=8781)
     for name in ["status", "config", "runs", "channels", "events"]:
         commands.add_parser(name)
-    commands.add_parser("configure", help="Patch settings from JSON stdin; reportProfiles carry sections/tasks/schedules/targets")
+    commands.add_parser("configure", help="Patch settings from JSON stdin; reportProfiles carry independent task boards/schedules/targets")
     run = commands.add_parser("run")
     run.add_argument("source_id")
     run.add_argument("--refresh", action="store_true", help="Bypass page acquisition caches for this run")
@@ -79,9 +81,9 @@ def main():
     weekly_backfill.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     if args.command == "serve":
-        import uvicorn
         from .app import create_app
-        uvicorn.run(create_app(Path(args.data).expanduser()), host="127.0.0.1", port=args.port)
+        from .http_server import serve
+        serve(create_app(Path(args.data).expanduser()), port=args.port)
         return
     routes = {"status": "/api/status", "config": "/api/config", "runs": "/api/runs", "channels": "/api/server/channels", "events": "/api/events"}
     method, body = "GET", None

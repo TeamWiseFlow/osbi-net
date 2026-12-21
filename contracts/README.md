@@ -12,6 +12,8 @@ environments. It is not a separate service or a shared runtime process.
 - `storage.py`: generic SQLite, serialization and digest helpers. Each deployment
   owns its own database and tables.
 - `instance.py`: local state-directory process locking.
+- `timeouts.py`: shared 300-second model/request defaults and validated positive,
+  finite environment overrides.
 
 Domain schemas, extraction algorithms and graph persistence live in `server/`.
 Acquisition, browser management, personalized reports and agent integration live

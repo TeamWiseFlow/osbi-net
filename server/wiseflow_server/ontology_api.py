@@ -1,43 +1,26 @@
 """Private graph-owner operations. External clients use core.backend on 8077."""
 import asyncio
-from collections import Counter, defaultdict, deque
+from collections import Counter, deque
+import hashlib
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 
 from core.backend.ontology_models import OntologyQuery
 from .ontology_viewer import STATIC_DIR, collect, render_html
-from .read_graph import normalize_graph_data
-from .read_model import cached_snapshot
+from .read_graph import GraphIndex
+from .query_cache import cache_for
 from .control_plane import current_service
 
 
-def query_graph(data, request):
-    nodes = {n['id']: n for n in data['nodes']}
-
-    def resolve(value):
-        if value in nodes:
-            return value
-        legacy = [n for n in nodes.values() if value in n.get('aliases', [])]
-        if len(legacy) == 1:
-            return legacy[0]['id']
-        matches = [n for n in nodes.values() if n['name'] == value]
-        if not matches:
-            matches = [n for n in nodes.values() if value in n['name']]
-        if len(matches) != 1:
-            raise HTTPException(409 if matches else 404, detail={
-                'message': 'Choose an entity URI' if matches else 'Entity not found', 'candidates': matches})
-        return matches[0]['id']
-
-    source = resolve(request.source)
-    adjacency = defaultdict(list)
-    for edge in data['edges']:
-        adjacency[edge['source']].append((edge['target'], edge))
-        adjacency[edge['target']].append((edge['source'], edge))
-    target = resolve(request.target) if request.target else None
+def query_graph(data, request, index=None):
+    index = index or GraphIndex(data)
+    nodes, adjacency = index.nodes, index.adjacency
+    source = index.resolve(request.source)
+    target = index.resolve(request.target) if request.target else None
     paths, truncated = [], False
     if target is None:
-        edges = [edge for _, edge in adjacency[source]]
+        edges = [edge for _, edge in adjacency.get(source, ())]
         ids = {source} | {other for other, _ in adjacency[source]}
     elif source == target:
         edges, ids = [], {source}
@@ -52,7 +35,7 @@ def query_graph(data, request):
                 break
             if len(path) >= (shortest or request.maxHops):
                 continue
-            for other, edge in adjacency[current]:
+            for other, edge in adjacency.get(current, ()):
                 if other in visited:
                     continue
                 trail = path + [edge]
@@ -68,8 +51,11 @@ def query_graph(data, request):
                     queue.append((other, visited | {other}, trail))
         edges = list({(e['source'], e['target'], e['pred']): e for p in paths for e in p}.values())
         ids = {source, target} | {e[k] for e in edges for k in ('source', 'target')}
-    return dict(nodes=[nodes[i] for i in sorted(ids)], edges=edges, paths=paths,
-                source=source, target=target, truncated=truncated)
+    result = dict(nodes=[nodes[i] for i in sorted(ids)], edges=edges, paths=paths,
+                  source=source, target=target, truncated=truncated)
+    if data.get('schemaId'):
+        result['schemaId'] = data['schemaId']
+    return result
 
 
 def router_for(app):
@@ -89,26 +75,11 @@ def router_for(app):
         # Reuse the sole owner's handle; never open the database in backend.
         return await asyncio.to_thread(collect, engine.store.store)
 
-    async def normalized_data(library_id=None):
-        """Viewer data with the read-model normalization applied (no write-back)."""
-        engine = engine_for(library_id)
-        key = current_service(app).libraries.resolve(library_id)
-        graph = await asyncio.to_thread(collect, engine.store.store)
-        receipts = await current_service(app).queue.done_receipts(key)
-
-        def build():
-            entries = []
-            for job in receipts:
-                result = engine.store.read(job['receipt']['id'])
-                if result is not None:
-                    entries.append((job['id'], result))
-            return cached_snapshot(key, entries, seed_paths=current_service(app).settings.seed_paths,
-                                   namespace=str(current_service(app).db.db_path))
-
-        snapshot = await asyncio.to_thread(build)
-        class_by_label = {label: uri.rsplit('#', 1)[-1].rsplit('/', 1)[-1]
-                          for label, uri in engine.schema.classes.items()}
-        return normalize_graph_data(graph, snapshot, class_by_label)
+    async def indexed_data(library_id=None):
+        engine_for(library_id)
+        service = current_service(app)
+        key = service.libraries.resolve(library_id)
+        return await cache_for(service).get(key, graph=True, collect=collect)
 
     @router.get('/status')
     async def status(libraryId: str | None = None):
@@ -120,31 +91,53 @@ def router_for(app):
     @router.get('/entities')
     async def entities(q: str = Query('', max_length=500), label: str | None = None,
                        limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), libraryId: str | None = None):
-        graph = await normalized_data(libraryId)
+        index = await indexed_data(libraryId)
         schema = engine_for(libraryId).schema
         if label in schema.classes:
             label = schema.classes[label].rsplit('#', 1)[-1].rsplit('/', 1)[-1]
-        rows = [n for n in graph['nodes'] if q in n['name'] and (not label or n['cls'] == label or label in n['up'])]
-        rows.sort(key=lambda n: (-n['nblocks'], n['name'], n['id']))
+        rows = index.entities(q, label)
         return dict(items=rows[offset:offset + limit], total=len(rows), limit=limit, offset=offset)
 
     @router.get('/entity')
     async def entity(uri: str = Query(min_length=1, max_length=500), libraryId: str | None = None):
-        return query_graph(await normalized_data(libraryId), OntologyQuery(source=uri))
+        index = await indexed_data(libraryId)
+        return query_graph(index.data, OntologyQuery(source=uri), index)
+
+    def graph_revision(library_id, limit):
+        service = current_service(app)
+        engine = engine_for(library_id)
+        store_revision = getattr(engine.store, 'revision', '')
+        queue_revision = getattr(service.queue, 'revision', '')
+        if not store_revision or not queue_revision:
+            return ''
+        # Authentication and net selection have already run in middleware.
+        identity = ('graph/v1', service.libraries.resolve(library_id), limit,
+                    engine.schema.fingerprint, store_revision, queue_revision)
+        return hashlib.sha256(repr(identity).encode()).hexdigest()
 
     @router.get('/graph')
-    async def graph(limit: int = Query(1000, ge=1, le=5000), libraryId: str | None = None):
-        graph = await normalized_data(libraryId)
-        graph['nodes'].sort(key=lambda n: (-n['nblocks'], n['id']))
-        selected = graph['nodes'][:limit]
+    async def graph(limit: int = Query(1000, ge=1, le=5000), libraryId: str | None = None,
+                    knownRevision: str = Query('', max_length=128)):
+        revision = graph_revision(libraryId, limit)
+        if revision and revision == knownRevision:
+            return dict(notModified=True, revision=revision)
+        index = await indexed_data(libraryId)
+        graph = index.data
+        selected = index.display_nodes[:limit]
         ids = {n['id'] for n in selected}
-        return dict(**{k: v for k, v in graph.items() if k not in {'nodes', 'edges'}},
-                    nodes=selected, edges=[e for e in graph['edges'] if e['source'] in ids and e['target'] in ids],
+        # A concurrent write must not certify a potentially mixed snapshot.
+        if revision != graph_revision(libraryId, limit):
+            revision = ''
+        return dict(graph,
+                    revision=revision,
+                    nodes=selected, edges=[e for e in graph['edges']
+                                           if e['source'] in ids and e['target'] in ids],
                     truncated=len(graph['nodes']) > limit)
 
     @router.post('/query')
     async def query(request: OntologyQuery):
-        return query_graph(await normalized_data(request.libraryId), request)
+        index = await indexed_data(request.libraryId)
+        return query_graph(index.data, request, index)
 
     @router.get('/stats')
     async def stats(libraryId: str | None = None):

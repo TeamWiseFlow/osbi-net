@@ -58,8 +58,8 @@ END;
 $$;
 REVOKE ALL ON FUNCTION work.cleanup_osbi_jobs() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION work.cleanup_osbi_jobs() TO service_role;
--- pg_cron uses GMT: 17:17 UTC is 01:17 Asia/Shanghai, before the 01:18 batch.
-SELECT cron.schedule('work_cleanup_osbi_jobs', '17 17 * * *',
+-- pg_cron uses GMT: 17:14 UTC is 01:14 Asia/Shanghai on the following day.
+SELECT cron.schedule('work_cleanup_osbi_jobs', '14 17 * * *',
                      'SELECT work.cleanup_osbi_jobs();');
 NOTIFY pgrst, 'reload schema';
 COMMIT;

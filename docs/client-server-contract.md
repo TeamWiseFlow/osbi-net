@@ -52,6 +52,13 @@ blocks from selection and the ontology queue, even if supplied. Relevance prompt
 receive the server-owned channel statement, required link roles and applicable
 date evidence. There is no standalone info summary or content-based routing.
 
+The client excludes known file attachments such as `.wp` and `.docx` before
+submission and acquisition. A page/channel still produces one material request.
+Within that request, server relevance calls contain at most 50 links and retain
+the 12,000-character batching budget (an original block is never split). Candidate
+IDs stay unchanged; all batches are combined before global link policies and
+body-block queueing. The response remains a single selection for that material.
+
 Selection returns synchronously. Selected original blocks are durably queued;
 graph extraction completes in an independent batch. The client can follow selected
 links without waiting for that batch.
@@ -108,7 +115,15 @@ writes with its local cookie/bearer, same-origin checks and `X-OSBI-Local: 1`.
 
 - `sources[].schedule.times`: multiple unique daily `HH:MM` clocks.
 - `sources[].schedule.timezone`: IANA timezone; daily clocks override the interval.
+- `reportProfiles[].topnews.boards[]` and `weeklyreport.boards[]`: independent
+  `id`/`title`/`channels`/`query`/`localRules` plus task-specific editorial settings.
+  Legacy section references are expanded while retaining their IDs and effective
+  rules; archived sections no longer control materialized boards.
 - `reportProfiles[].weeklyreport.docxFilename`: base name, with automatic date suffix.
+
+The report-model editor lives on Tasks and retains the `reportLlm` API key and
+write-only secret behavior. Query settings still owns `queryDefaults` and `jev`;
+they continue to affect reports and generic API queries.
 
 Public configuration masks secrets and returns read-only `sourceNextRuns` metadata.
 Patch intended configuration fields, not this metadata. Language is stored per

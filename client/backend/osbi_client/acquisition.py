@@ -3,6 +3,7 @@ import asyncio
 from collections import Counter, defaultdict, deque
 from contextlib import nullcontext
 import json
+import logging
 import secrets
 import time
 
@@ -13,12 +14,15 @@ from osbi_contracts.urls import canonical_url
 from hunters import hunter_for
 from .browser import BrowserError
 from .domain_policy import base_domain, page_capacity, DOMAIN_GAP_MS, RETRY_DELAYS_MS, WECHAT_DOMAIN
-from .material_urls import forbidden_url
+from .material_urls import attachment_url, forbidden_url
 from .models import ClientConfig, Source
 
 RUN_TIMEOUT_SECONDS = 3 * 3600
+PROFILE_SWITCH_RETRY_SECONDS = (5, 15)
+PROFILE_SWITCH_TIMEOUT_SECONDS = 160
 TERMINAL = {"succeeded", "failed", "cancelled"}
 PAGE_TERMINAL = {"done", "failed", "cancelled"}
+logger = logging.getLogger(__name__)
 
 
 class Acquisition:
@@ -112,7 +116,7 @@ class Acquisition:
             key = canonical_url(url)
             if key in aliases or key in {canonical_url(u) for u in visited}:
                 continue
-            if url != source.url and forbidden_url(url, config.forbiddenDomains):
+            if attachment_url(url) or (url != source.url and forbidden_url(url, config.forbiddenDomains)):
                 self.drop_url(row["id"], url)
                 continue
             if self.state.one("SELECT 1 FROM acquisition_pages WHERE run_id=? AND url_key=?", (row["id"], key)):
@@ -159,7 +163,9 @@ class Acquisition:
             failed = states["failed"] or any(page["state"] == "cancelled" and page["error"] for page in pages) or self.state.one("SELECT 1 FROM outbox WHERE run_id=? AND state='failed'", (run_id,))
             state = "failed" if failed else "succeeded"
             if failed:
-                error = next((p["error"] for p in pages if p["state"] in {"failed", "cancelled"} and p["error"]), "共享服务处理失败")
+                submission = self.state.one("SELECT error FROM outbox WHERE run_id=? AND state='failed' AND error!='' ORDER BY rowid LIMIT 1", (run_id,))
+                error = next((p["error"] for p in pages if p["state"] in {"failed", "cancelled"} and p["error"]),
+                             submission["error"] if submission else "共享服务处理失败")
         self.state.execute("UPDATE runs SET state=?,prompt=?,error=?,updated=? WHERE id=? AND state NOT IN ('succeeded','failed','cancelled')",
                            (state, prompt["prompt"] if prompt else "", error, time.time(), run_id))
         if state in TERMINAL:
@@ -216,12 +222,13 @@ class Acquisition:
     def clear_manual(self, profile, reason="人工等待超时，该 Profile 当前人工队列已作废"):
         # No await between taking the queue snapshot and retiring every item.
         pages = [page for page in self.profile_pages(profile) if page["lane"] == "manual"]
-        stopping = bool(pages) and self.profile(profile)["mode"] == "headed"
+        mode = self.profile(profile)
+        stopping = bool(pages) and (mode["mode"] == "headed" or bool(mode["switch_target"]))
         with self.state.transaction() as conn:
             for page in pages:
                 conn.execute("UPDATE acquisition_pages SET state='cancelled',prompt='',error=?,updated=? WHERE id=?", (reason, time.time(), page["id"]))
             if stopping:
-                conn.execute("UPDATE browser_profiles SET mode='manual_stopping',generation=generation+1,return_page='',sticky=0,updated=0 WHERE profile=?", (profile,))
+                conn.execute("UPDATE browser_profiles SET mode='manual_stopping',generation=generation+1,return_page='',sticky=0,switch_target='',switch_attempts=0,switch_next_at=0,updated=0 WHERE profile=?", (profile,))
         if stopping and self._in_loop() and profile not in self.switching:
             self.switching.add(profile)
             self.spawn(self.stop_manual_profile(profile))
@@ -242,21 +249,25 @@ class Acquisition:
                 await self.daemon.browser.command(profile, "profile.stop")
                 self.state.execute("UPDATE browser_profiles SET mode='headless',updated=? WHERE profile=? AND mode='manual_stopping'", (time.time(), profile))
                 self.state.execute("UPDATE acquisition_pages SET browser='{}' WHERE lane='manual' AND state='cancelled' AND run_id IN (SELECT id FROM runs WHERE json_extract(source,'$.profile')=?)", (profile,))
-        except BrowserError:
+        except BrowserError as error:
             self.state.execute("UPDATE browser_profiles SET updated=? WHERE profile=?", (time.time(), profile))
-            self.state.event("browser_control_error", "人工队列已作废，关闭该 Profile 失败，稍后重试", level="warning", details={"profile": profile})
+            logger.exception("Failed to stop browser profile %s", profile)
+            self.state.event("browser_control_error", "关闭该 Profile 失败，稍后重试", level="warning",
+                             details={"profile": profile, "type": type(error).__name__, "code": error.code,
+                                      "action": "profile.stop", "error": str(error)})
         finally:
             self.switching.discard(profile)
 
     def expire(self):
         now = time.time()
         expired_profiles = set()
-        for page in self.state.rows("SELECT p.*,r.config,r.source FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE p.lane='manual' AND p.prompt_started>0 AND p.state NOT IN ('done','failed','cancelled') AND r.state NOT IN ('succeeded','failed','cancelled')"):
+        for page in self.state.rows("SELECT p.*,r.config,r.source FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE p.lane='manual' AND (p.prompt_started>0 OR p.manual_started>0) AND p.state NOT IN ('done','failed','cancelled') AND r.state NOT IN ('succeeded','failed','cancelled')"):
             config = ClientConfig.model_validate(json.loads(page["config"]))
             profile = json.loads(page["source"])["profile"]
-            if profile not in expired_profiles and now >= page["prompt_started"] + config.humanPromptTimeoutSeconds:
+            started = page["prompt_started"] or page["manual_started"]
+            if profile not in expired_profiles and now >= started + config.humanPromptTimeoutSeconds:
                 expired_profiles.add(profile)
-                self.clear_manual(profile)
+                self.clear_manual(profile, "人工等待超时，该 Profile 当前人工队列已作废" if page["prompt_started"] else "人工页面未能就绪，该 Profile 当前人工队列已超时作废")
         for row in self.state.rows("SELECT id FROM runs WHERE automatic_expired=0 AND state NOT IN ('succeeded','failed','cancelled') AND (CASE WHEN deadline=0 THEN created+? ELSE deadline END)<=?", (RUN_TIMEOUT_SECONDS, now)):
             self.expire_automatic(row["id"])
 
@@ -274,6 +285,15 @@ class Acquisition:
                 continue
             pages = self.profile_pages(profile)
             manual = [page for page in pages if page["lane"] == "manual"]
+            if manual and (mode["mode"] == "headed" or not self.automatic_busy(profile)):
+                first = next((page for page in manual if page["id"] == mode["return_page"]), manual[0])
+                self.start_manual(first["id"])
+            if mode["switch_target"]:
+                if time.time() >= mode["switch_next_at"]:
+                    headed = mode["switch_target"] == "headed" and bool(manual)
+                    self.switching.add(profile)
+                    self.spawn(self.switch(profile, manual[0]["id"] if headed else "", headed=headed))
+                continue
             if mode["mode"] == "headless" and manual and not self.automatic_busy(profile):
                 if manual[0]["state"] == "pending":
                     self.switching.add(profile)
@@ -282,11 +302,17 @@ class Acquisition:
                 self.switching.add(profile)
                 self.spawn(self.switch(profile, "", headed=False))
 
+    def start_manual(self, page_id):
+        # Start only on admission to the manual phase, never on FIFO enqueue.
+        self.state.execute("UPDATE acquisition_pages SET manual_started=? WHERE id=? AND lane='manual' AND manual_started=0 AND prompt_started=0 AND state NOT IN ('done','failed','cancelled')", (time.time(), page_id))
+
     def candidates(self):
         choices = defaultdict(deque)
         occupied = set()
         for mode in self.state.rows("SELECT * FROM browser_profiles ORDER BY profile"):
             profile = mode["profile"]
+            if mode["switch_target"]:
+                continue
             pages = self.profile_pages(profile)
             if mode["mode"] == "headed":
                 manual = [page for page in pages if page["lane"] == "manual"]
@@ -367,7 +393,8 @@ class Acquisition:
         pages = self.profile_pages(profile)
         mode = self.profile(profile)
         manual = [page for page in pages if page["lane"] == "manual"]
-        if mode["mode"] == "headless" and manual and not self.automatic_busy(profile) and not self.worker_busy(profile):
+        if mode["mode"] == "headless" and manual and manual[0]["state"] == "pending" and not self.automatic_busy(profile) and not self.worker_busy(profile) and time.time() >= mode["switch_next_at"]:
+            self.start_manual(manual[0]["id"])
             await self.switch(profile, manual[0]["id"], headed=True)
         choices, _ = self.candidates()
         page = next((page for page in choices[profile] if page["run_id"] == run_id), None)
@@ -420,6 +447,13 @@ class Acquisition:
         failure_cached = False
         self.state.execute("UPDATE acquisition_pages SET generation=? WHERE id=?", (epoch, page_id))
         try:
+            # Persisted page jobs may predate the attachment admission rule.
+            if page['kind'] == 'page' and attachment_url(page['url']):
+                self.drop_url(run_id, page['url'])
+                self.state.execute("UPDATE acquisition_pages SET state='done',prompt='',error='' WHERE id=?", (page_id,))
+                self.state.event('attachment_skipped', '已跳过附件链接', run_id=run_id,
+                                 details={'url': page['url']})
+                return
             if page["kind"] == "discovery":
                 await self.discover(run, source, config)
                 current = self.state.one("SELECT state FROM runs WHERE id=?", (run_id,))
@@ -703,10 +737,15 @@ class Acquisition:
                 self.transitions.pop(profile, None)
 
     async def _switch(self, profile, page_id, headed, uncertain):
+        mode = self.profile(profile)
+        target = "headed" if headed else "headless"
+        attempts = mode["switch_attempts"] if mode["switch_target"] == target else 0
+        self.state.execute("UPDATE browser_profiles SET switch_target=?,switch_attempts=?,switch_next_at=0 WHERE profile=?", (target, attempts, profile))
+        if headed:
+            self.start_manual(page_id)
         try:
-            async with self.locks[profile]:
-                mode = self.profile(profile)
-                siblings = self.state.rows("SELECT p.* FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE json_extract(r.source,'$.profile')=? AND p.state NOT IN ('done','failed','cancelled')", (profile,))
+            async with asyncio.timeout(PROFILE_SWITCH_TIMEOUT_SECONDS), self.locks[profile]:
+                siblings = self.profile_pages(profile)
                 tasks = []
                 for sibling in siblings:
                     if sibling["id"] == page_id:
@@ -716,9 +755,11 @@ class Acquisition:
                         task.cancel()
                         tasks.append(task)
                 await asyncio.gather(*tasks, return_exceptions=True)
+                if self.profile(profile)["generation"] != mode["generation"]:
+                    return
                 if not any(self.active(sibling["run_id"]) for sibling in siblings):
                     await self.daemon.browser.command(profile, "profile.stop")
-                    self.state.execute("UPDATE browser_profiles SET mode='headless',sticky=0,return_page='',generation=generation+1,updated=? WHERE profile=?", (time.time(), profile))
+                    self.state.execute("UPDATE browser_profiles SET mode='headless',sticky=0,return_page='',switch_target='',switch_attempts=0,switch_next_at=0,generation=generation+1,updated=? WHERE profile=?", (time.time(), profile))
                     self.retired.add(profile)
                     return
                 restart = getattr(self.daemon.browser, "restart_profile", None)
@@ -727,13 +768,15 @@ class Acquisition:
                 else:
                     await self.daemon.browser.command(profile, "profile.stop")
                     await self.daemon.browser.command(profile, "start", {"headless": not headed}, headed=headed)
+                if self.profile(profile)["generation"] != mode["generation"]:
+                    return
                 if not any(self.active(sibling["run_id"]) for sibling in siblings):
                     await self.daemon.browser.command(profile, "profile.stop")
-                    self.state.execute("UPDATE browser_profiles SET mode='headless',sticky=0,return_page='',generation=generation+1,updated=? WHERE profile=?", (time.time(), profile))
+                    self.state.execute("UPDATE browser_profiles SET mode='headless',sticky=0,return_page='',switch_target='',switch_attempts=0,switch_next_at=0,generation=generation+1,updated=? WHERE profile=?", (time.time(), profile))
                     self.retired.add(profile)
                     return
                 sticky = False
-                self.state.execute("UPDATE browser_profiles SET mode=?,generation=generation+1,sticky=?,return_page=?,updated=? WHERE profile=?",
+                self.state.execute("UPDATE browser_profiles SET mode=?,generation=generation+1,sticky=?,return_page=?,switch_target='',switch_attempts=0,switch_next_at=0,updated=? WHERE profile=?",
                                    ("headed" if headed else "headless", int(sticky), page_id if headed else "", time.time(), profile))
                 for sibling in siblings:
                     if not self.active(sibling["run_id"]):
@@ -746,10 +789,41 @@ class Acquisition:
                     self.refresh(sibling["run_id"])
                 self.state.event("browser_mode_changed", "浏览器已切换为有头串行" if headed else "浏览器已恢复无头并发",
                                  details={"profile": profile, "sticky": sticky})
-        except Exception:
-            for sibling in self.state.rows("SELECT p.id,p.run_id FROM acquisition_pages p JOIN runs r ON r.id=p.run_id WHERE json_extract(r.source,'$.profile')=? AND p.state NOT IN ('done','failed','cancelled')", (profile,)):
-                self.state.execute("UPDATE acquisition_pages SET state='interrupted',error='浏览器切换失败，请检查后重新执行' WHERE id=?", (sibling["id"],))
-                self.refresh(sibling["run_id"])
+        except Exception as error:
+            logger.exception("Browser profile %s switch to %s failed (attempt %s)", profile, target, attempts + 1)
+            siblings = self.profile_pages(profile)
+            current = self.profile(profile)
+            stale = current["generation"] != mode["generation"]
+            retry = not stale and attempts < len(PROFILE_SWITCH_RETRY_SECONDS)
+            next_at = time.time() + PROFILE_SWITCH_RETRY_SECONDS[attempts] if retry else 0
+            details = {"profile": profile, "targetMode": target, "pageId": page_id,
+                       "pageIds": [page["id"] for page in siblings],
+                       "runIds": sorted({page["run_id"] for page in siblings}),
+                       "type": type(error).__name__, "code": getattr(error, "code", ""),
+                       "action": getattr(error, "action", "") or "restart_profile",
+                       "error": str(error), "attempt": attempts + 1,
+                       "maxAttempts": len(PROFILE_SWITCH_RETRY_SECONDS) + 1,
+                       "retryAt": next_at, "stale": stale}
+            message = f"浏览器切换失败（{details['code'] or details['type']}，{details['action']}）：{error}"
+            self.state.event("browser_mode_change_failed", message + ("；稍后自动重试" if retry else "；已停止本次切换"),
+                             level="warning" if retry else "error", details=details)
+            if stale:
+                return
+            if not retry:
+                message += "；重试次数已用尽，请检查浏览器后重新运行信源"
+            with self.state.transaction() as conn:
+                if retry:
+                    conn.execute("UPDATE browser_profiles SET switch_attempts=?,switch_next_at=?,updated=? WHERE profile=?", (attempts + 1, next_at, time.time(), profile))
+                else:
+                    # The runtime may have stopped or started before losing its
+                    # response. Fence it off until profile.stop succeeds.
+                    conn.execute("UPDATE browser_profiles SET mode='manual_stopping',generation=generation+1,return_page='',sticky=0,switch_target='',switch_attempts=0,switch_next_at=0,updated=0 WHERE profile=?", (profile,))
+                for sibling in siblings:
+                    conn.execute("UPDATE acquisition_pages SET error=?,updated=? WHERE id=?", (message, time.time(), sibling["id"]))
+                    if not retry:
+                        conn.execute("UPDATE acquisition_pages SET state='failed',prompt='' WHERE id=?", (sibling["id"],))
+            for run_id in {page["run_id"] for page in siblings}:
+                self.refresh(run_id)
         finally:
             self.switching.discard(profile)
             self.transitions.pop(profile, None)
@@ -825,7 +899,7 @@ class Acquisition:
                     else:
                         await self.daemon.browser.command(profile, "profile.stop")
                     self.retired.add(profile)
-                    self.state.execute("UPDATE browser_profiles SET mode='headless',sticky=0,verified=0,return_page='' WHERE profile=?", (profile,))
+                    self.state.execute("UPDATE browser_profiles SET mode='headless',sticky=0,verified=0,return_page='',switch_target='',switch_attempts=0,switch_next_at=0 WHERE profile=?", (profile,))
                     self.state.event("browser_closed", "空闲浏览器已关闭", details={"profile": profile})
                 except BrowserError:
                     pass

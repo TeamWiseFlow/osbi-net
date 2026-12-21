@@ -1,10 +1,8 @@
 """Local-model chat client for shadow report editing/writing.
 
-Production shadow pipelines use xin_local on the local xinference endpoint
-(http://127.0.0.1:9997/v1, OpenAI-compatible, no auth). The client config
-``reportLlm`` section mirrors that default; remote HTTPS endpoints may carry
-their own key. Every caller must degrade to deterministic selection/formatting
-when the model is unavailable — a report run never fails on LLM errors.
+The client config ``reportLlm`` section supplies the endpoint and model;
+remote HTTPS endpoints carry their own key. Every caller must degrade to
+deterministic selection/formatting when the model is unavailable.
 """
 from __future__ import annotations
 
@@ -12,11 +10,10 @@ import logging
 from urllib.parse import urlsplit
 
 import httpx
+from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS, MODEL_TIMEOUT_ENV, resolve_timeout_seconds
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BASE = 'http://127.0.0.1:9997/v1'
-DEFAULT_MODEL = 'xin_local'
 LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '::1'}
 
 
@@ -25,17 +22,17 @@ class LlmError(RuntimeError):
 
 
 class ReportLlm:
-    def __init__(self, base_url: str = DEFAULT_BASE, model: str = DEFAULT_MODEL,
-                 api_key: str = '', timeout: int = 240):
+    def __init__(self, base_url: str, model: str,
+                 api_key: str = '', timeout: float = DEFAULT_TIMEOUT_SECONDS):
         self.base_url = base_url.rstrip('/')
         self.model = model
         self.api_key = api_key
-        self.timeout = timeout
+        self.timeout = resolve_timeout_seconds(timeout, 'OSBI_REPORT_LLM_TIMEOUT_SECONDS', MODEL_TIMEOUT_ENV)
 
     @classmethod
     def from_config(cls, config) -> 'ReportLlm | None':
         settings = getattr(config, 'reportLlm', None)
-        if settings is None or not settings.enabled:
+        if settings is None or not settings.enabled or not settings.baseUrl or not settings.model:
             return None
         parsed = urlsplit(settings.baseUrl)
         local = parsed.hostname in LOOPBACK_HOSTS
@@ -46,12 +43,15 @@ class ReportLlm:
                    settings.timeoutSeconds)
 
     async def chat(self, messages: list, *, temperature: float = 0.1,
-                   max_tokens: int = 1024, timeout: int | None = None) -> str:
+                   max_tokens: int = 1024, timeout: float | None = None) -> str:
         headers = {'Authorization': f'Bearer {self.api_key}'} if self.api_key else {}
         payload = dict(model=self.model, messages=messages,
                        temperature=temperature, max_tokens=max_tokens)
+        request_timeout = resolve_timeout_seconds(
+            self.timeout if timeout is None else timeout,
+            'OSBI_REPORT_LLM_TIMEOUT_SECONDS', MODEL_TIMEOUT_ENV)
         try:
-            async with httpx.AsyncClient(timeout=timeout or self.timeout,
+            async with httpx.AsyncClient(timeout=request_timeout,
                                          trust_env=False) as client:
                 response = await client.post(
                     self.base_url + '/chat/completions',

@@ -36,6 +36,7 @@ class OntologyBatch:
         self.task = self.timer = None
         self.last_report = None
         self.monitor = None
+        self.configuration_guard = None
 
     async def _monitor_job(self, row, **changes):
         if self.monitor is not None:
@@ -47,6 +48,8 @@ class OntologyBatch:
 
     async def run(self, max_blocks=None, *, reprocess=False, library_id=None,
                   created_from=None, created_to=None, trigger='manual'):
+        if self.configuration_guard is not None:
+            await self.configuration_guard()
         if self.lock.locked():
             raise BatchBusy('An ontology batch is already running')
         async with self.lock:

@@ -46,7 +46,7 @@ class AwadaPublisher:
                 meta["platform"] = platform
             queued = await self.relay.send_message(
                 await prepare_payload(payload), meta, lane=lane,
-                request_id=request_id or "linxiaozhu-push-" + uuid.uuid4().hex)
+                request_id=request_id or "osbi-push-" + uuid.uuid4().hex)
             self.last_operation_id = queued["eventId"]
             await self.relay.wait_operation(self.last_operation_id, lane=lane)
             return True

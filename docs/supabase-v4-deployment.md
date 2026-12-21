@@ -50,6 +50,15 @@ the control plane separately with an authenticated channel request. Terminate
 TLS at Nginx and bind the app to loopback. Allow enough proxy read time for a
 synchronous extraction request (the old 90-second timeout is insufficient).
 
+Server model waits default to 300 seconds in `server.models.timeoutSeconds`.
+`WISEFLOW_LLM_TIMEOUT` overrides that value; `OSBI_MODEL_TIMEOUT_SECONDS` is a
+common client/server override used when the specific variable is unset. Values
+must be positive finite seconds. These overrides do not modify runtime.yaml or
+stored client preferences. A single model deadline starts after acquiring the
+model semaphore; queueing, multiple relevance batches and fallback calls can
+make the full extraction request take longer. Configure the client response wait
+and reverse proxy for that full request, not just one model attempt.
+
 Stop the service before copying state for a consistent backup. Keep production
 secrets and source-content backups out of repositories.
 
@@ -106,7 +115,7 @@ or deferred work). `phase` distinguishes entity and relation model calls.
 Attempt counts, timestamps, elapsed milliseconds and numeric output counts
 support operations without copying original text, URLs, model responses,
 entities or relations. `error_code` is a bounded exception/stage category;
-detailed messages remain in the server logs.
+detailed provider HTTP rejection messages are also retained per attempt below.
 
 A selection with date-gated blocks and retained links is `succeeded`, with
 `error_code=date_gate` and the final block/link counts. A selection consisting
@@ -134,8 +143,9 @@ service role and Studio administrator can access the new table.
 Apply `server/deploy/job-model-usage.sql` once before deploying usage-aware
 monitoring (also apply it after `job-monitor.sql` for a new installation).
 `provider` is the provider hostname and `model` is the latest actual response
-model, falling back to the requested name when the provider omits it. No
-credentials, URL paths, request text or model output are exported.
+model, falling back to the requested name when the provider omits it. The
+provider identity excludes URL credentials, paths and queries; bounded error
+diagnostics are described below.
 
 `prompt_tokens`, `completion_tokens` and `total_tokens` sum known API-reported
 counts. `model_usage` records each HTTP attempt, including provider retries,
@@ -145,8 +155,25 @@ Unknown usage stays null with `usage_complete=false`; partially known totals
 are explicitly incomplete. Historical records are not estimated. A new cache
 hit has zero calls and zero tokens. Ontology usage accumulates across job
 retries; batch rows aggregate their own calls, so do not add batch totals to
-their child jobs when calculating consumption. The seven-day retention applies
-to all this metadata as well.
+their child jobs when calculating consumption. Local records keep the seven-day
+recovery window; Studio retains the same fields for its 30-day window.
+
+For failed upstream HTTP attempts, `model_usage[].error_message` retains the
+provider's rejection text (up to 2000 characters), and
+`model_usage[].provider_error_code` retains an available provider code (up to
+200 characters). Flat JSON errors, nested `error.message` responses and non-JSON
+error text are supported; empty or unrecognized error bodies use the HTTP reason.
+The same bounded details are written to the service log, including attempts that
+later recover through retry or fallback. Configured API credentials, Bearer tokens
+and labeled credentials are redacted; control characters are replaced by spaces.
+Request bodies, headers and successful model answers are not attached. A provider
+message can itself quote part of rejected content, so keep these records within
+the existing administrator/service-role access and retention rules.
+
+This uses the existing `model_usage` JSONB column and needs no migration. It does
+not change retry/fallback policy, the top-level job `error_code` or token accounting.
+An HTTP451 rejection still fails normally; logging does not bypass it. Historical
+rejection messages that were never stored cannot be reconstructed.
 
 Pure server-cache jobs have `phase=cached`; their existing terminal `status`
 is preserved (normally `succeeded`, or `rejected` for a normal date gate).

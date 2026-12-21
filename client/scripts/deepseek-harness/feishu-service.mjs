@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { prepareWebProfile, renderOverlay } from "./web-profile.mjs";
 
 const release = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const directory = join(homedir(), ".dsh-feishu");
@@ -14,7 +15,7 @@ const workspace = join(homedir(), "Documents/deepseek-harness/default-workspace"
 const bridge = join(release, "client/dsh-feishu");
 const expand = value => String(value).replace(/^~(?=$|\/)/, homedir());
 
-export function pendingConfiguration(config, home = dshHome) {
+export function pendingConfiguration(config) {
   if (config.enabled === false) return "disabled in config.json";
   const projects = Object.values(config.projects || {});
   if (!projects.length) return "configure a Feishu bot in config.json";
@@ -26,14 +27,41 @@ export function pendingConfiguration(config, home = dshHome) {
     if (!existsSync(secret) || !readFileSync(secret, "utf8").trim())
       return "waiting for a Feishu App Secret file";
   }
-  if (!existsSync(join(home, "profiles/web/cordis.patch.yml")))
-    return "configure the DSH provider and default model using its Web profile";
+  for (const project of projects) {
+    if (!existsSync(expand(project.cwd || config.defaultCwd || workspace)))
+      return "waiting for an existing project workspace";
+  }
   return "";
+}
+
+export function prepareRuntime(config, root = release, home = dshHome) {
+  const bundledBridge = join(root, "client/dsh-feishu");
+  const profile = join(home, "profiles/web");
+  const socket = join(directory, "steer.sock");
+  const overlay = join(profile, "dsh-feishu.patch.yml");
+  const text = renderOverlay(process.env.DSH_FEISHU_PORT || 3080,
+    join(root, ".venv/bin/osbi-mcp"), join(bundledBridge, "steer-plugin/index.js"),
+    socket, join(bundledBridge, "standard-preset.mjs"));
+  prepareWebProfile(profile);
+  writeFileSync(overlay, text, { mode: 0o600 });
+  const runtime = { ...config,
+    dshBin: join(root, "tools/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"),
+    dshArgs: ["--profile", "web"], patch: overlay, steerSocket: socket,
+    statePath: config.statePath || join(directory, "state.json"),
+    defaultCwd: expand(config.defaultCwd || workspace),
+  };
+  // Ignore launch settings from the retired two-profile bridge.
+  delete runtime.webPatch;
+  delete runtime.steerPatch;
+  return runtime;
 }
 
 export async function main() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   mkdirSync(workspace, { recursive: true, mode: 0o700 });
+  // Prepare the Web profile even while waiting for private bot credentials.
+  // The same profile can then be configured with the bundled Web launcher.
+  prepareRuntime({});
   let previous;
   while (true) {
     let config, pending;
@@ -49,19 +77,7 @@ export async function main() {
       await delay(5000);
       continue;
     }
-    const socket = join(directory, "steer.sock");
-    const steerPatch = join(directory, "steer.patch.yml");
-    writeFileSync(steerPatch, "- insert:\n    - id: feishu-steer\n      name: " +
-      JSON.stringify(join(bridge, "steer-plugin/index.js")) + "\n      config:\n        socketPath: " +
-      JSON.stringify(socket) + "\n", { mode: 0o600 });
-    const runtime = { ...config,
-      dshBin: join(release, "tools/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"),
-      dshArgs: ["--profile", "acp", "--patch", join(release, "client/scripts/deepseek-harness/cordis.patch.yml")],
-      webPatch: join(dshHome, "profiles/web/cordis.patch.yml"),
-      patch: join(bridge, "acp.patch.yml"), steerPatch, steerSocket: socket,
-      statePath: config.statePath || join(directory, "state.json"),
-      defaultCwd: expand(config.defaultCwd || workspace),
-    };
+    const runtime = prepareRuntime(config);
     const path = join(directory, "runtime.json");
     writeFileSync(path + ".tmp", JSON.stringify(runtime, null, 2) + "\n", { mode: 0o600 });
     renameSync(path + ".tmp", path);

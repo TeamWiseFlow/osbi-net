@@ -1,9 +1,11 @@
 """One Oxigraph owner; atomic per-original-block graphs and durable receipts."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
 import threading
+from uuid import uuid4
 
 from pyoxigraph import BlankNode, Literal, NamedNode, Quad, Store
 from rdflib import BNode, Graph, Literal as RDFLiteral, URIRef
@@ -44,6 +46,17 @@ class OntologyStore:
         self.path.mkdir(parents=True, exist_ok=True)
         self.store = Store(str(self.path))
         self._provenance_lock = threading.Lock()
+        # A new owner invalidates client snapshots after restarts or restores.
+        self.revision = uuid4().hex
+
+    @contextmanager
+    def _changing(self):
+        """Invalidate reads before and after mutations, including failed writes."""
+        self.revision = uuid4().hex
+        try:
+            yield
+        finally:
+            self.revision = uuid4().hex
 
     def merge_node_provenance(self, extraction_id, node_ids):
         """Register later contributors atomically without extracting facts again."""
@@ -62,12 +75,13 @@ class OntologyStore:
             # SPARQL Update commits both the result receipt and its RDF metadata.
             receipt = Literal(json.dumps(result, ensure_ascii=False))
             nodes = Literal(json.dumps(merged, ensure_ascii=False))
-            self.store.update(
-                f'DELETE {{ GRAPH {graph} {{ {head} {result_predicate} ?r ; {nodes_predicate} ?n }} }} '
-                f'INSERT {{ GRAPH {graph} {{ {head} {result_predicate} {receipt} ; {nodes_predicate} {nodes} }} }} '
-                f'WHERE {{ GRAPH {graph} {{ {head} {result_predicate} ?r . '
-                f'OPTIONAL {{ {head} {nodes_predicate} ?n }} }} }}')
-            self.store.flush()
+            with self._changing():
+                self.store.update(
+                    f'DELETE {{ GRAPH {graph} {{ {head} {result_predicate} ?r ; {nodes_predicate} ?n }} }} '
+                    f'INSERT {{ GRAPH {graph} {{ {head} {result_predicate} {receipt} ; {nodes_predicate} {nodes} }} }} '
+                    f'WHERE {{ GRAPH {graph} {{ {head} {result_predicate} ?r . '
+                    f'OPTIONAL {{ {head} {nodes_predicate} ?n }} }} }}')
+                self.store.flush()
 
     def read(self, extraction_id):
         graph = NamedNode(BLOCK_BASE + extraction_id)
@@ -88,9 +102,10 @@ class OntologyStore:
             raise ValueError('Replacement graph is not complete')
         graph = NamedNode(BLOCK_BASE + old_id)
         # Preserve original facts for audit; public queries use active graphs.
-        self.store.extend([Quad(NamedNode(graph.value + '/source'), NamedNode(NS + 'supersededBy'),
-                                NamedNode(BLOCK_BASE + new_id), graph)])
-        self.store.flush()
+        with self._changing():
+            self.store.extend([Quad(NamedNode(graph.value + '/source'), NamedNode(NS + 'supersededBy'),
+                                    NamedNode(BLOCK_BASE + new_id), graph)])
+            self.store.flush()
 
     def write(self, extraction_id, schema, entities, relations, provenance, models, statistics):
         graph_uri = BLOCK_BASE + extraction_id
@@ -149,8 +164,9 @@ class OntologyStore:
             Quad(head, NamedNode(NS + 'result'), Literal(json.dumps(result, ensure_ascii=False)), graph),
         ])
         # extend is transactional: provenance/result and graph facts commit together.
-        self.store.extend(quads)
-        self.store.flush()
+        with self._changing():
+            self.store.extend(quads)
+            self.store.flush()
         return result
 
     def load_seeds(self, path=None):
@@ -192,8 +208,9 @@ class OntologyStore:
             if entry is not None:
                 quads.append(Quad(rdf_term(subject), NamedNode(NS + 'regionLevel'),
                                   Literal(entry[1]), seed_graph))
-        self.store.extend(quads)
-        self.store.flush()
+        with self._changing():
+            self.store.extend(quads)
+            self.store.flush()
         return len(quads)
 
     def close(self):

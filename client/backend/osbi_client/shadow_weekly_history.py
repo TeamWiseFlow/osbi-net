@@ -1,8 +1,8 @@
 """Cross-week coverage adapter for the shadow weekly pipeline.
 
-Production records selected hotspots right after selection, action boards
-only (基层党建/社区治理/数字社区), idempotent per week. This adapter keeps that
-timing/scope on top of the client weekly_hotspots ledger, using a dedicated
+Selected action-board hotspots are recorded after a substantive report has
+been written, idempotently per week. Writer-declined boards are not recorded.
+This adapter uses the client weekly_hotspots ledger with a dedicated
 ``shadow`` channel scope so the legacy per-board pipelines stay isolated.
 Prior-policy matching reads policy-board rows from the same ledger (empty
 until policy boards are recorded/backfilled, mirroring a fresh production

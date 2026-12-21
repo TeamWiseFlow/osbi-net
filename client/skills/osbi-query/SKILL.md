@@ -90,16 +90,16 @@ service failure keeps evidence; report uncertainty honestly.
 ## Prepare TopNews or Weeklyreport for the agent to write
 
 Read the intended `reportProfiles` entry and task. Use the requested department/
-profile or clarify when multiple profiles fit. A section defines heading,
-channels and query; a task board overlays selector/count/intent. Use stable
-profile and section IDs explicitly: defaults such as TopNews `board="policy"`
+profile or clarify when multiple profiles fit. Each task owns independent boards
+with heading, channels, query, selector/count/intent. Use stable profile and board
+IDs explicitly: defaults such as TopNews `board="policy"`
 may not exist in the user's configuration.
 
 MCP calls:
 
 ```text
-topnews_select(channel, from_date, to_date, board=SECTION_ID, profile=PROFILE_ID)
-weekly_select(channel, from_date, to_date, board=SECTION_ID,
+topnews_select(channel, from_date, to_date, board=BOARD_ID, profile=PROFILE_ID)
+weekly_select(channel, from_date, to_date, board=BOARD_ID,
               profile=PROFILE_ID, candidate_uris=[GRAPH_ENTITY_URI, ...])
 weekly_record(channel, plan_id)
 ```
@@ -143,8 +143,8 @@ Local Jev `on` does not bypass global enable switches.
 
 If selection needs semantic relevance beyond literal filters, retrieve evidence
 pages and assess originals locally. Publication-date ordering does not establish
-topical relevance. Default Shanghai/Jing'an rules are a configurable preset, not
-a universal classifier for every jurisdiction/schema.
+topical relevance. Jurisdiction names start empty; configure local report rules
+for the actual jurisdiction and schema before relying on locality ranking.
 
 For weekly writing, omit stale repeats. Put progress topics after fresh topics,
 state this week's delta, and cite new evidence rather than retelling an old
@@ -155,6 +155,13 @@ the draft uses only some selected hotspots, obtain a matching plan before
 recording, or leave it unrecorded and explain the mismatch. TopNews does not consume
 weekly coverage. These tools do not generate DOCX, schedule or deliver reports;
 report completion and provider delivery are separate facts.
+
+TopNews selection excludes this client's permanent TopNews coverage, shared across
+its profiles/boards. It does not record returned candidates. Full backend generation
+records successfully saved daily TXT output even when delivery is disabled or fails,
+and imports retained historical daily files. That history stays local: another
+client can still use the same articles. There is no TopNews recording tool for
+agent-written artifacts; do not claim those are automatically remembered.
 
 Full generation uses authenticated local `POST /api/topnews/run` and
 `POST /api/weekly/run`, followed by `/api/reports/jobs/{jobId}`. Use `osbi-manage`

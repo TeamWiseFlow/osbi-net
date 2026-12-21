@@ -7,15 +7,16 @@ tiny/broken images, sufficient alt text and long surrounding paragraphs short-ci
 """
 import asyncio
 import logging
+import os
 import re
 from urllib.parse import urljoin, urlsplit
+from osbi_contracts.timeouts import resolve_timeout_seconds
 
 from .snapshot_index import prepare_capture, image_eligible
-from .vision import VisionClient, InvalidImageError, DECORATIVE_MARKER, EMPTY_MARKERS
+from .vision import VisionClient, InvalidImageError, DECORATIVE_MARKER, EMPTY_MARKERS, vision_identity
 
 logger = logging.getLogger(__name__)
 
-VISION_PAGE_BUDGET_SECONDS = 300
 _INVALID_IMAGE = object()
 _TRACKERS = ("1x1.", "pixel.", "spacer.", "blank.", "tracking", "beacon", "dot.gif", "clear.gif")
 _GENERIC_ALT = {"图片", "图", "image", "img", "photo"}
@@ -36,6 +37,7 @@ class ImageEnricher:
         self.enabled = config.enabled
         self.cache = cache
         self.client = client or VisionClient(config, limit=limit)
+        self.cache_scope = vision_identity(config, getattr(self.client, "prompt", None))
         self.event = event or (lambda *a, **k: None)
         self._tasks = {}
 
@@ -44,6 +46,10 @@ class ImageEnricher:
         dom = result.get("dom") or {}
         if result.get("status", {}).get("access") != "ok":
             return result
+        # Model deadlines already bound each candidate, including retries. An
+        # implicit page deadline would consume fallback and semaphore queue time.
+        page_budget = os.environ.get('OSBI_VISION_PAGE_TIMEOUT_SECONDS', '').strip()
+        page_timeout = resolve_timeout_seconds(page_budget, 'OSBI_VISION_PAGE_TIMEOUT_SECONDS') if page_budget else None
         base = result.get("finalUrl") or result.get("requestedUrl", "")
         self._tasks = {}
         tasks = []
@@ -52,13 +58,25 @@ class ImageEnricher:
                 tasks.extend(self._one(image, segment, base) for image in segment.get("images", []))
         if tasks:
             try:
-                await asyncio.wait_for(asyncio.gather(*tasks), VISION_PAGE_BUDGET_SECONDS)
-            except (TimeoutError, asyncio.TimeoutError):
+                await asyncio.wait_for(asyncio.gather(*tasks), page_timeout)
+            except TimeoutError:
                 # Degrade, never lose the article: mark unfinished images failed.
                 for segment in dom.get("segments", []):
                     for image in segment.get("images", []):
                         if image.get("status") == "pending":
                             image.update(text="", source="vision-failed", status="failed")
+            finally:
+                # Shielding deduplicated workers protects them from individual
+                # waiters, but they still belong to this page's lifetime.
+                for task in self._tasks.values():
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*self._tasks.values(), return_exceptions=True)
+        covered = sum(image.get("source") in {"alt", "surrounding-text"}
+                      for segment in dom.get("segments", []) for image in segment.get("images", []))
+        if covered:
+            self.event("image_covered", f"正文或图片替代文字已足够，按规则跳过 {covered} 张图片识别", level="info",
+                       details={"url": base, "images": covered})
         return result
 
     async def _one(self, image, segment, base):
@@ -110,7 +128,7 @@ class ImageEnricher:
 
     async def _recognize(self, url):
         if self.cache:
-            cached = self.cache.image_text_get(url)
+            cached = self.cache.image_text_get(url, scope=self.cache_scope)
             if cached is not None and cached not in EMPTY_MARKERS:
                 return cached
         try:
@@ -123,5 +141,5 @@ class ImageEnricher:
             logger.warning("vision recognize failed for %s: %s", url, error)
             return None
         if value and value not in EMPTY_MARKERS and self.cache:
-            self.cache.image_text_put(url, value)
+            self.cache.image_text_put(url, value, scope=self.cache_scope)
         return value

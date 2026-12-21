@@ -32,8 +32,12 @@ class LocalCache:
 
     @staticmethod
     def scope(source, config, first_page):
-        return digest(['capture-material/v1', source.profile, source.kind, config.headless,
-                       [s.model_dump() for s in source.steps] if first_page else []])
+        identity = ['capture-material/v1', source.profile, source.kind, config.headless,
+                    [s.model_dump() for s in source.steps] if first_page else []]
+        if config.vision.enabled:
+            from .vision import vision_identity
+            identity.append(vision_identity(config.vision))
+        return digest(identity)
 
     def capture_get(self, url, scope, policy, *, now=None):
         now = time.time() if now is None else now
@@ -163,18 +167,18 @@ class LocalCache:
         row = self.state.one("SELECT * FROM submission_cache WHERE id=?", (key,))
         return json.loads(row['body']) if row else {}
 
-    def image_text_get(self, url, *, now=None):
+    def image_text_get(self, url, *, now=None, scope=""):
         now = time.time() if now is None else now
-        row = self.state.one("SELECT * FROM image_text_cache WHERE id=?", (digest(["image-text/v1", url]),))
+        row = self.state.one("SELECT * FROM image_text_cache WHERE id=?", (digest(["image-text/v2", scope, url]),))
         if not row or row['expires'] <= now:
             return None
         return row['body']
 
-    def image_text_put(self, url, text, ttl=IMAGE_TEXT_TTL_SECONDS, *, now=None):
+    def image_text_put(self, url, text, ttl=IMAGE_TEXT_TTL_SECONDS, *, now=None, scope=""):
         now = time.time() if now is None else now
         self.state.execute("""INSERT INTO image_text_cache VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET
             body=excluded.body,expires=excluded.expires,updated=excluded.updated""",
-            (digest(["image-text/v1", url]), text, now + ttl, now))
+            (digest(["image-text/v2", scope, url]), text, now + ttl, now))
 
     def prune_image_text(self, *, now=None):
         now = time.time() if now is None else now

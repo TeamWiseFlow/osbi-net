@@ -6,7 +6,8 @@ skeleton + read-model normalization), runs the ported shadow selection/writing
 stages and saves visible outputs under the client data dir ``reports/``:
 
 - topnews_graph_{YYYY-MM-DD}.txt   (traditional group-message shape + 加油站)
-- 基层工作动态回顾与热点展望_图谱版_{YYYYMMDD}.md + .docx + _导语.txt
+- 基层工作动态回顾与热点展望_图谱版_{YYYYMMDD}.md + _导语.txt
+- {configured DOCX base}_{YYYYMMDD}.docx
 
 Sections, channels, selectors, schedules and delivery targets come from the
 configured report profile; nothing here hardcodes a city, board set or channel
@@ -17,6 +18,8 @@ send, exactly like production.
 """
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 import json
 import logging
@@ -24,18 +27,22 @@ from pathlib import Path
 import re
 
 from osbi_contracts.storage import digest
+from osbi_contracts.urls import canonical_url, normalize_publish_date
 
 from .publisher_penalty import PublisherPenaltyLedger
 from .report_docx import md_to_docx
 from .server_client import ServerError, request
-from .report_settings import board_views
-from .shadow_candidates import weekly_dossier
+from .report_settings import DEFAULT_DOCX_FILENAME, board_views
+from .report_topics import matching_terms
+from .shadow_candidates import topnews_candidates
 from .shadow_facts import FactLedger
 from .shadow_llm import ReportLlm
 from .shadow_push import deliver_targets
-from .shadow_relations import build_relation_dossier, format_relation_brief
-from .shadow_snapshot import SnapshotService, article_view, snapshot_from_evidence
-from .shadow_topnews import SUFFIX, WELCOME, format_push, select_topnews
+from .shadow_relations import build_relation_dossier
+from .shadow_snapshot import SnapshotService, snapshot_from_evidence
+from .shadow_topnews import (CANDIDATE_POOL_MULTIPLIER, SUFFIX, WELCOME,
+                             format_push, push_items, select_topnews)
+from .topnews_history import TopNewsHistory
 from .shadow_weekly import write_weekly
 from .shadow_weekly_history import (load_prior_policies, load_shadow_priors,
                                     record_shadow_hotspots)
@@ -47,7 +54,7 @@ EVIDENCE_PAGE_LIMIT = 100
 EVIDENCE_MAX_PAGES = 100
 TOPNEWS_FILENAME = 'topnews_graph_{date}.txt'
 WEEKLY_FILENAME = '基层工作动态回顾与热点展望_图谱版_{date}.md'
-WEEKLY_DOCX_FILENAME = '基层工作动态回顾与热点展望_图谱版_{date}.docx'
+WEEKLY_DOCX_FILENAME = DEFAULT_DOCX_FILENAME + '_{date}.docx'
 WEEKLY_DIGEST_FILENAME = '基层工作动态回顾与热点展望_图谱版_{date}_导语.txt'
 FACT_LEDGER_FILENAME = 'did_you_know_sent.json'
 
@@ -63,17 +70,30 @@ def _customer(daemon) -> str:
 
 
 def _apply_local_rules(records: list, local_rules) -> list:
-    keywords = [value.casefold() for value in getattr(local_rules, 'keywords', []) if value]
-    excludes = [value.casefold() for value in getattr(local_rules, 'excludeKeywords', []) if value]
-    filtered = []
-    for record in records:
-        text = (str(record.get('title') or '') + '\n' + str(record.get('text') or '')).casefold()
-        if keywords and not any(keyword in text for keyword in keywords):
+    keywords = getattr(local_rules, 'keywords', [])
+    excludes = getattr(local_rules, 'excludeKeywords', [])
+    if not keywords and not excludes:
+        return records
+    groups = {}
+    for index, record in enumerate(records):
+        sources = record.get('sources') or [{}]
+        source = sources[0]
+        meta = source.get('meta') or {}
+        url = canonical_url(meta.get('canonicalUrl') or meta.get('finalUrl')
+                            or meta.get('requestedUrl') or source.get('url', ''))
+        published = normalize_publish_date(record.get('publishedDate') or meta.get('publishedAt', ''))
+        key = (url or index, published)
+        groups.setdefault(key, []).append((index, record))
+    kept = set()
+    for group in groups.values():
+        text = '\n'.join(str(record.get('title') or '') + '\n' + str(record.get('text') or '')
+                         for _, record in group)
+        if keywords and not matching_terms(text, keywords):
             continue
-        if excludes and any(keyword in text for keyword in excludes):
+        if matching_terms(text, excludes):
             continue
-        filtered.append(record)
-    return filtered
+        kept.update(index for index, _ in group)
+    return [record for index, record in enumerate(records) if index in kept]
 
 
 async def fetch_evidence(config, channel: str, from_date: str, to_date: str,
@@ -149,7 +169,7 @@ async def load_services(daemon, from_date: str, to_date: str, boards) -> dict:
             try:
                 part, part_extras = await fetch_evidence(
                     config, channel, from_date, to_date, query=board.query,
-                    local_rules=board.localRules, source_scope=board.sourceScope,
+                    source_scope=board.sourceScope,
                     transport=daemon.transport)
             except ServerError as error:
                 logger.warning('evidence fetch degraded: board=%s channel=%s error=%s',
@@ -157,6 +177,10 @@ async def load_services(daemon, from_date: str, to_date: str, boards) -> dict:
                 continue
             records.extend(part)
             extras = _merge_extras(extras, part_extras)
+        local_rules = board.localRules
+        if board.task == 'weeklyreport' and board.topicRules.active and not board.topicRules.inheritSectionKeywords:
+            local_rules = local_rules.model_copy(update={'keywords': []})
+        records = _apply_local_rules(records, local_rules)
         jev_mode = board.localRules.jev
         use_jev = (jev_mode == 'on' or (jev_mode == 'inherit'
                    and config.jev.enabled and config.jev.postQuery))
@@ -167,6 +191,47 @@ async def load_services(daemon, from_date: str, to_date: str, boards) -> dict:
             snapshot_from_evidence(records, '+'.join(board.channels),
                                    graph_extras=extras, board_label=board.title))
     return services
+
+
+async def load_topnews_candidates(daemon, from_date: str, to_date: str, boards,
+                                  *, auto_expand: bool, top_n: int | None,
+                                  publisher_penalties: dict,
+                                  reported_history=None) -> tuple[dict, dict, dict]:
+    """Expand sparse boards independently before invoking their editors.
+
+    Evidence dates have calendar-day precision. Automatic runs try one, two
+    and three days before the end date; an explicit start date stays fixed.
+    """
+    starts = ([from_date] if not auto_expand else [
+        (date.fromisoformat(to_date) - timedelta(days=days)).isoformat()
+        for days in (1, 2, 3)])
+    services, pools, windows = {}, {}, {}
+    for board in boards:
+        target = (top_n or board.topN) * CANDIDATE_POOL_MULTIPLIER
+        for start in starts:
+            loaded = await load_services(daemon, start, to_date, [board])
+            pool = topnews_candidates(
+                loaded, from_date=start, to_date=to_date, boards=[board.title],
+                per_board=target, board_views={board.title: board},
+                publisher_penalties=publisher_penalties,
+                reported_history=reported_history)
+            count = len(pool['boards'][board.title])
+            # Keep usable earlier candidates if a wider query degrades.
+            if board.title not in pools or count >= windows[board.title]['candidateCount']:
+                services.update(loaded)
+                pools[board.title] = pool
+                windows[board.title] = dict(fromDate=start, toDate=to_date,
+                                            candidateCount=count, targetCount=target)
+            if count >= target:
+                break
+    candidates = dict(
+        fromDate=min(window['fromDate'] for window in windows.values()),
+        toDate=to_date,
+        boards={board.title: pools[board.title]['boards'][board.title] for board in boards},
+        candidatePublishers=sorted({publisher for pool in pools.values()
+                                    for publisher in pool['candidatePublishers']}),
+        snapshots={title: service.snapshot.stats for title, service in services.items()})
+    return services, candidates, windows
 
 
 def _save_text(path: Path, text: str) -> str:
@@ -193,6 +258,8 @@ def _apply_node_rules(config) -> None:
                          leader_boost=500 if rules.leaderBoost else 0,
                          non_target_penalty=300 if rules.localityPenalty else 0)
     overrides = dict(rules.leaderOverrides or {})
+    overrides.setdefault('targetTerritory', [value for value in
+                         (rules.district, rules.street) if value])
     configure_leader(targetCity=rules.city, targetDistrict=rules.district,
                      **{key: value for key, value in overrides.items()
                         if key in {'targetTerritory', 'cityLeaderTerms', 'otherDistricts',
@@ -200,7 +267,8 @@ def _apply_node_rules(config) -> None:
                                    'knownNationalLeaders', 'nationalMarkers',
                                    'nationalTitles', 'leaderTitleTerms', 'leaderVerbs',
                                    'concurrentCityTitles', 'districtPostTerms'}})
-    configure_relations(territory_hints=rules.relationHints or None,
+    configure_relations(territory_hints=rules.relationHints or
+                        [value for value in (rules.city, rules.district, rules.street) if value],
                         **{key: value for key, value in overrides.items()
                            if key in {'relevantBoards', 'noiseImplementers',
                                       'genericPolicyTerms'}})
@@ -210,7 +278,10 @@ def _profile_task(config, profile_id, task_name):
     profile = next((p for p in config.reportProfiles if p.id == profile_id), None)
     if profile is None:
         raise ValueError('Report profile not configured on this client')
-    return profile, getattr(profile, task_name)
+    task = getattr(profile, task_name)
+    if not task.boards:
+        raise ValueError('Configure at least one task board before generating a report')
+    return profile, task
 
 
 async def _deliver(profile, task, text: str, *, send: bool | None = None,
@@ -231,10 +302,26 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
                       record_penalty: bool = True,
                       use_llm: bool = True, did_you_know: bool = True,
                       send: bool | None = None, window: str | None = None) -> dict:
+    """Serialize manual and scheduled runs across this client's profiles."""
+    lock = getattr(daemon, '_topnews_lock', None)
+    if lock is None:
+        lock = daemon._topnews_lock = asyncio.Lock()
+    async with lock:
+        return await _run_topnews(
+            daemon, from_date=from_date, to_date=to_date, top_n=top_n,
+            profile=profile, record_penalty=record_penalty, use_llm=use_llm,
+            did_you_know=did_you_know, send=send, window=window)
+
+
+async def _run_topnews(daemon, *, from_date: str, to_date: str,
+                       top_n: int | None, profile: str, record_penalty: bool,
+                       use_llm: bool, did_you_know: bool,
+                       send: bool | None, window: str | None) -> dict:
     current = date.today()
     today = current.isoformat()
-    from_date = from_date or (current - timedelta(days=1)).isoformat()
+    auto_expand = not from_date
     to_date = to_date or today
+    from_date = from_date or (date.fromisoformat(to_date) - timedelta(days=1)).isoformat()
     if top_n is not None and not (1 <= top_n <= 20):
         raise ValueError('topN 必须在 1-20 之间')
     config = daemon.state.config()
@@ -242,20 +329,26 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
     profile_config, task = _profile_task(config, profile, 'topnews')
     boards = board_views(config, profile, 'topnews')
     directory = reports_dir(daemon)
+    history = TopNewsHistory(daemon.state)
+    imported = history.seed_from_outputs(directory)
     ledger = PublisherPenaltyLedger(directory / 'publisher_penalty.json').load()
     if not ledger.updated_date:
         ledger.seed_from_outputs(before_date=today)
     ledger.advance_to_before(today)
-    services = await load_services(daemon, from_date, to_date, boards)
+    services, candidates, board_windows = await load_topnews_candidates(
+        daemon, from_date, to_date, boards, auto_expand=auto_expand,
+        top_n=top_n, publisher_penalties=ledger.penalties(), reported_history=history)
+    from_date = candidates['fromDate']
     llm = ReportLlm.from_config(config) if use_llm else None
     fact_ledger = FactLedger(directory / FACT_LEDGER_FILENAME)
     result = await select_topnews(services, from_date=from_date, to_date=to_date,
                                   top_n=top_n, boards=boards,
                                   task_prompt=task.prompt, llm=llm,
                                   publisher_penalties=ledger.penalties(),
+                                  candidate_pool=candidates,
                                   did_you_know=did_you_know,
                                   fact_ledger=fact_ledger)
-    selected = result.get('selected') or []
+    selected = push_items(result.get('selected') or [])
     push = format_push(selected, date=today,
                        welcome=config.nodeRules.topnewsShout or WELCOME,
                        suffix=config.nodeRules.topnewsSuffix or SUFFIX,
@@ -263,6 +356,9 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
     path = ''
     if push:
         path = _save_text(directory / TOPNEWS_FILENAME.format(date=today), push)
+        # Saved output counts as coverage even when delivery is disabled/fails.
+        # Record before awaiting delivery so another run cannot reuse the story.
+        history.mark(selected, reported_date=today)
     delivery = await _deliver(profile_config, task, push, send=send)
     send_enabled = not delivery.get('dryRun')
     fact = result.get('didYouKnow')
@@ -275,18 +371,20 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
     participants = set(result.get('candidates', {}).get('candidatePublishers') or [])
     recorded = (ledger.record(today, selected_keys, participants)
                 if record_penalty and selected else False)
-    boards_with_items = [board for board, rows
-                         in result.get('candidates', {}).get('boards', {}).items()
-                         if rows]
+    selected_boards = {item.get('section') for item in selected}
+    boards_with_items = [view.title for view in boards if view.title in selected_boards]
     logger.info('shadow topnews generated: date=%s selected=%s source=%s fact=%s',
                 today, len(selected), result.get('source'), bool(fact))
     daemon.state.event('report_topnews',
                        f'TopNews 已生成：{len(selected)} 条（{result.get("source")}）',
-                       details=dict(path=path, date=today))
+                       details=dict(path=path, date=today, fromDate=from_date,
+                                    toDate=to_date, boardWindows=board_windows))
     return dict(kind='topnews', date=today, fromDate=from_date, toDate=to_date,
                 path=path, content=push, source=result.get('source'),
                 boardSources=result.get('boardSources', {}),
+                boardWindows=board_windows,
                 selectedCount=len(selected),
+                topnewsHistory=dict(recordedCount=len(selected), importedCount=imported),
                 boardsWithItems=boards_with_items,
                 omittedBoards=[b for b in [view.title for view in boards]
                                if b not in boards_with_items],
@@ -296,48 +394,6 @@ async def run_topnews(daemon, *, from_date: str = '', to_date: str = '',
                                       selected=sorted(selected_keys),
                                       updatedDate=ledger.updated_date),
                 snapshots=result.get('snapshots', {}))
-
-
-def _data_scarce_section(services: dict, from_date: str, to_date: str) -> dict:
-    """Clearly-labelled deterministic overview when no board qualifies.
-
-    Deviation from production (which returns empty): the client demo must
-    always produce a readable weekly, so the richest window articles are
-    listed verbatim with source metadata instead of model prose.
-    """
-    items = []
-    for service in services.values():
-        snapshot = service.snapshot
-        for article in snapshot.articles.values():
-            published = article.get('publishedDate') or ''
-            if not published or not (from_date <= published <= to_date):
-                continue
-            item = article_view(snapshot, article, with_relations=False)
-            item['excerpt'] = ''
-            for block_id in article['blockIds']:
-                raw = snapshot.blocks.get(block_id, {}).get('rawText', '')
-                if raw:
-                    item['excerpt'] = raw[:600]
-                    break
-            items.append(item)
-    items.sort(key=lambda item: (item.get('relationCount', 0),
-                                 item.get('entityCount', 0)), reverse=True)
-    items = items[:3]
-    lines = ['### 本周材料概览（数据不足兜底）',
-             '本周各板块均未达到图谱选材门槛（政策库信源仍在填充或关系网络不足），'
-             '以下按图关系丰富度列出窗口内原始材料，供人工研判，未经模型撰写。']
-    for item in items:
-        lines.append(f"### {item.get('title', '')}")
-        meta = '、'.join(v for v in (item.get('publisher', ''),
-                                     item.get('publishedDate', '')) if v)
-        body = f"（{meta}）" if meta else ''
-        if item.get('excerpt'):
-            body += item['excerpt']
-        lines.append(body or item.get('title', ''))
-        if item.get('url'):
-            lines.append(f"原文链接：{item['url']}")
-    return dict(board='材料概览', markdown='\n\n'.join(lines),
-                source='fallback:data_scarce', citations=[], items=items)
 
 
 def _save_outputs(markdown: str, digest_push: str, directory: Path,
@@ -367,19 +423,20 @@ async def run_weekly(daemon, *, from_date: str = '', to_date: str = '',
                      send: bool | None = None, window: str | None = None,
                      send_file: bool | None = None,
                      file_channel_id: str | None = None) -> dict:
+    if not 1 <= max_items <= 20:
+        raise ValueError('maxItems must be between 1 and 20')
     today = date.today()
     to_date = to_date or today.isoformat()
     from_date = from_date or (today - timedelta(days=7)).isoformat()
     config = daemon.state.config()
     _apply_node_rules(config)
     profile_config, task = _profile_task(config, profile, 'weeklyreport')
-    boards = board_views(config, profile, 'weeklyreport')
+    boards = [replace(view, topN=min(view.topN, max_items))
+              for view in board_views(config, profile, 'weeklyreport')]
     board_names = [view.title for view in boards]
     directory = reports_dir(daemon)
     customer = _customer(daemon)
     services = await load_services(daemon, from_date, to_date, boards)
-    dossier = weekly_dossier(services, from_date=from_date, to_date=to_date,
-                             boards=board_names)
     from .shadow_weekly_history import configure as configure_history
     configure_history(action_boards={view.title for view in boards
                                      if view.selector == 'action'},
@@ -390,43 +447,36 @@ async def run_weekly(daemon, *, from_date: str = '', to_date: str = '',
     relations = build_relation_dossier(services, from_date=from_date,
                                        to_date=to_date, priors=prior_policies,
                                        max_chains=60)
-    relation_brief = format_relation_brief(relations)
+    selection_log = {}
     focus = select_weekly_focus(services, from_date=from_date, to_date=to_date,
                                 boards=board_names, board_views=boards,
-                                priors=priors, relation_dossier=relations)
-    data_scarce = not focus
-    if focus:
-        # Record right after selection, action boards only (production timing).
-        record_shadow_hotspots(daemon.state, customer, to_date, focus, profile)
+                                priors=priors, relation_dossier=relations,
+                                selection_log=selection_log)
+    for section in focus.values():
+        section['items'] = section['items'][:max_items]
     llm = ReportLlm.from_config(config) if use_llm else None
-    if data_scarce:
-        section = _data_scarce_section(services, from_date, to_date)
-        results = {section['board']: section}
-        from .shadow_weekly import (fallback_analysis, fallback_digest,
-                                     push_text, report_markdown)
-        digest = fallback_digest(dossier, relations)
-        analysis = fallback_analysis(results, dossier, relations)
-        markdown = report_markdown(from_date, to_date, results, analysis,
-                                   digest=digest)
-        written = dict(sections=results, analysis=analysis, digest=digest,
-                       relation='', markdown=markdown,
-                       pushText=push_text(digest, today.isoformat(),
-                                          intro=config.nodeRules.weeklyIntro),
-                       combinedSource='fallback:data_scarce', model='')
-    else:
-        written = await write_weekly(llm, focus, from_date=from_date,
-                                     to_date=to_date, dossier=dossier,
-                                     relations=relations,
-                                     relation_brief=relation_brief,
-                                     max_items=max_items,
-                                     weekly_intro=config.nodeRules.weeklyIntro,
-                                     analyst_prompt=task.prompt)
+    written = await write_weekly(llm, focus, from_date=from_date,
+                                 to_date=to_date, dossier={}, relations={},
+                                 max_items=max_items,
+                                 weekly_intro=config.nodeRules.weeklyIntro,
+                                 analyst_prompt=task.prompt, services=services,
+                                 prior_policies=prior_policies)
+    reported = written['acceptedFocus']
+    for board, selection in selection_log.items():
+        selection_log[board] = {
+            **selection,
+            'selected': reported.get(board, {}).get('selection', {}).get('selected', []),
+            'attempts': written['selectionAttempts'].get(board, [])}
+    data_scarce = not written['sections']
+    dossier = written.get('dossier', {})
     stamp = today.strftime('%Y%m%d')
     path = _save_text(directory / WEEKLY_FILENAME.format(date=stamp),
                       written['markdown'])
     saved = _save_outputs(written['markdown'], written['pushText'], directory, stamp,
                           docx_filename=task.docxFilename)
     digest_path = saved.get('txt', '')
+    if reported:
+        record_shadow_hotspots(daemon.state, customer, to_date, reported, profile)
     delivery = await _deliver(profile_config, task, written['pushText'], send=send)
     file_delivery = None
     wants_file = task.sendFile if send_file is None else bool(send_file)
@@ -451,7 +501,8 @@ async def run_weekly(daemon, *, from_date: str = '', to_date: str = '',
                 sectionSources={board: section.get('source')
                                 for board, section in written['sections'].items()},
                 boards=list(written['sections']),
-                omittedBoards=_omitted_boards(focus, [view.title for view in boards]),
+                omittedBoards=_omitted_boards(written['sections'], [view.title for view in boards]),
+                topicSelection=selection_log,
                 dataScarce=data_scarce,
                 combinedSource=written.get('combinedSource'),
                 model=written.get('model', ''),

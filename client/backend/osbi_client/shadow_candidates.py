@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 import re
 
-from .leader_rules import (KNOWN_NATIONAL_LEADERS, is_national_leader,
+from .leader_rules import (KNOWN_NATIONAL_LEADERS, has_target_locality, is_national_leader,
                            is_non_target_leader, is_target_leader,
                            locality_tier, target_leader_snippet)
 from .publisher_penalty import publisher_key
@@ -42,7 +42,7 @@ EVENT_LABELS = {'会议论坛', '事件', '调研视察', '行动事项', '市�
 GENERIC_EVENT_NAMES = {'会议', '活动', '工作', '调研', '考察', '座谈会',
                        '推进会', '发布会', '启动仪式', '揭牌仪式', '论坛',
                        '大会', '培训', '竞赛', '评选', '总结', '部署'}
-GENERIC_ENTITY_NAMES = {'上海市', '静安区', '中国', '国家', '政府', '社区',
+GENERIC_ENTITY_NAMES = {'中国', '国家', '政府', '社区',
                         '街道', '居民', '基层治理', '社会治理', '基层党建',
                         '社区治理', '经济动态', '数字社区', '政策速递',
                         '高质量发展', '新质生产力', '工作', '建设', '发展',
@@ -59,7 +59,7 @@ DEFAULT_LOCALITY_SCORE = dict(LOCALITY_SCORE)
 
 def configure_rules(*, generic_entity_names=None, locality_score=None,
                     leader_boost=None, non_target_penalty=None):
-    """Apply node-level report rules; defaults reproduce the Shanghai preset."""
+    """Apply node-level report rules; locality comes from client configuration."""
     global GENERIC_ENTITY_NAMES, LOCALITY_SCORE, LEADER_SCORE_BOOST, NON_TARGET_LEADER_PENALTY
     if generic_entity_names is not None:
         GENERIC_ENTITY_NAMES = set(generic_entity_names)
@@ -106,7 +106,7 @@ def _leader_snippet(item: dict, limit: int = 160) -> str:
 
 
 def _is_leader_item(item: dict) -> bool:
-    """Shanghai city / Jing'an district leader visit or speech signal."""
+    """Configured city or district leader visit or speech signal."""
     return is_target_leader(_leader_text(item))
 
 
@@ -115,6 +115,8 @@ def _is_non_target_leader_item(item: dict) -> bool:
 
     National / central leader activity is neutral: neither boosted nor excluded.
     """
+    if not has_target_locality():
+        return False
     text = _leader_text(item)
     if is_target_leader(text) or is_national_leader(text):
         return False
@@ -219,9 +221,9 @@ def dedupe_events(items: list, title_threshold: int = 90) -> list:
                 if item.get('publisher')})
             urls = list(representative.get('duplicateUrls', []))
             for item in duplicates:
-                url = item.get('url', '')
-                if url and url not in urls:
-                    urls.append(url)
+                for url in [item.get('url', ''), *(item.get('duplicateUrls') or [])]:
+                    if url and url not in urls:
+                        urls.append(url)
             representative['duplicateCount'] = (
                 representative.get('duplicateCount', 0) + len(duplicates))
             representative['duplicateUrls'] = urls
@@ -266,10 +268,12 @@ def _score(item: dict, publisher_penalties: dict | None = None, *,
 
 
 def topnews_candidates(services, *, from_date: str, to_date: str,
-                       boards=None, per_board: int = 3,
+                       boards=None, per_board: int | dict[str, int] = 3,
                        exclude_quality=None, dedupe_threshold: int = 90,
                        publisher_penalties: dict | None = None,
-                       board_views: dict | None = None) -> dict:
+                       board_views: dict | None = None,
+                       reported_history=None) -> dict:
+    """Build editorial pools with limits independent of the boards' output caps."""
     boards = boards or SECTIONS
     views = board_views or {}
     exclude_quality = DEFAULT_EXCLUDE_QUALITY if exclude_quality is None else exclude_quality
@@ -281,9 +285,12 @@ def topnews_candidates(services, *, from_date: str, to_date: str,
         rules = view.localRules if view else None
         raw = service.list_articles(
             from_date=from_date, to_date=to_date, boards=[board],
-            exclude_quality=[], limit=80, with_relations=True)
+            exclude_quality=[], limit=max(80, len(service.snapshot.articles)),
+            with_relations=True)
         items = dedupe_articles(raw['items'], threshold=dedupe_threshold)
         items = dedupe_events(items)
+        if reported_history is not None:
+            items = [item for item in items if not reported_history.contains(item)]
         for item in items:
             item['leaderText'] = _item_raw_text(service.snapshot, item)
             item['publisherKey'] = publisher_key(
@@ -297,6 +304,8 @@ def topnews_candidates(services, *, from_date: str, to_date: str,
         items = [item for item in items
                  if keep_non_local or not _is_non_target_leader_item(item)]
         excluded = set(exclude_quality)
+        if view and not view.excludeZeroRelation:
+            excluded.discard('zero_relation')
         # Target leader activities bypass the quality gate.
         items = [item for item in items
                  if not _quality_excluded(item, excluded)
@@ -316,7 +325,8 @@ def topnews_candidates(services, *, from_date: str, to_date: str,
                        reverse=True)
         for item in items:
             item.setdefault('section', board)
-        result[board] = items[:view.topN if view else per_board]
+        pool_limit = per_board[board] if isinstance(per_board, dict) else per_board
+        result[board] = items[:pool_limit]
     snapshots = {lib: svc.snapshot.stats for lib, svc in (
         services.items() if isinstance(services, dict) else [('policy', services)])}
     return dict(fromDate=from_date, toDate=to_date, boards=result,

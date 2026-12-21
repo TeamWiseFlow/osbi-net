@@ -18,5 +18,30 @@
 .task-group { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--line); }
 .task-group-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .task-group-title h3 { margin: 0; font-size: 13px; font-weight: 600; color: #48536a; }
+.report-model > summary, .board-editor > summary { padding: 18px 22px; cursor: pointer; }
+.report-model > summary > *, .board-editor > summary > * { margin-left: 10px; }
+.report-model > summary .hint, .board-editor > summary .hint { display: inline-block; line-height: 1.7; }
+.model-actions { justify-content: space-between; margin-bottom: 20px; }
+.profile-picker { margin-bottom: 16px; }
+.profile-options { margin: 0 0 22px; }
+.profile-options > summary { cursor: pointer; color: #647087; margin-bottom: 14px; }
+.profile-options > summary .hint { margin-left: 12px; }
+.task-tabs { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+.task-tabs button { padding: 11px 20px; }
+.task-switches { display: flex; flex-wrap: wrap; gap: 16px 28px; margin-bottom: 12px; }
+.task-panel .task-group-title { margin-top: 24px; margin-bottom: 8px; }
+.task-panel .task-group-title select { max-width: 260px; }
+.board-editor { border: 1px solid var(--line); border-radius: 10px; margin-top: 14px; background: #fff; }
+.board-editor > summary { background: #f9f9fd; border-radius: 10px; overflow-wrap: anywhere; }
+.board-body { padding: 0 22px 18px; }
+.board-group { padding: 20px 0; border-bottom: 1px solid var(--line); }
+.board-group h4, .task-options h4 { margin: 0 0 16px; color: #48536a; font-size: 12px; }
+.task-advanced, .task-options { margin-top: 20px; }
+.task-advanced > summary, .task-options > summary { cursor: pointer; color: #647087; padding: 8px 0; font-size: 12px; }
+.task-advanced > .form-grid, .task-options > .form-grid { margin: 14px 0 20px; }
+.board-actions { display: flex; justify-content: flex-end; margin-top: 18px; }
+.delivery-targets { display: flex; flex-wrap: wrap; gap: 12px 20px; }
+.board-body .field input[type="checkbox"] { width: 18px; height: 18px; align-self: flex-start; }
+@media(max-width:520px) { .board-body { padding: 0 14px 14px; } .board-editor > summary, .report-model > summary { padding: 14px; } .task-panel .task-group-title select { max-width: 100%; } }
 /* Let translated labels wrap without hiding settings or the language picker. */
 .header-controls{display:flex;align-items:center;gap:18px;flex-wrap:wrap}.language-control{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted,#737c94)}.language-control select{width:auto;min-width:112px}.sidebar nav a{white-space:normal;line-height:1.4}.page-heading .row,.card-title .row{flex-wrap:wrap}.form-grid input,.form-grid select,.form-grid textarea,.field{min-width:0}.field small{overflow-wrap:anywhere}header{gap:12px;flex-wrap:wrap}@media(max-width:760px){.header-controls{gap:8px}.language-control>span{display:none}.local-pill{display:none}.page-heading{gap:12px;flex-wrap:wrap}.card-title{gap:12px;flex-wrap:wrap}}

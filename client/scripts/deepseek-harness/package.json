@@ -4,5 +4,8 @@
   "private": true,
   "dependencies": {
     "@deepseek-ai/dsh": "0.2.2-rc.5"
+  },
+  "scripts": {
+    "test": "node --test deploy-dsh-feishu-check.mjs"
   }
 }

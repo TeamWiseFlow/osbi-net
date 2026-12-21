@@ -158,3 +158,15 @@ class NodeSourceMetrics:
                 return [dict(zip((column[0] for column in cursor.description), row))
                         for row in await cursor.fetchall()]
         return await self.db.execute_with_retry(read)
+
+    async def nodes(self):
+        """Aggregate every source row; last_seen is reporting activity, not a heartbeat."""
+        await self.ensure_schema()
+        columns = ','.join(f'SUM({name}) AS {name}' for name in _COUNTERS)
+        async def read(db):
+            async with db.execute(f'''SELECT node_id,MIN(first_seen) AS first_seen,
+                MAX(last_seen) AS last_seen,COUNT(*) AS source_count,{columns}
+                FROM {TABLE} GROUP BY node_id ORDER BY last_seen DESC,node_id''') as cursor:
+                return [dict(zip((column[0] for column in cursor.description), row))
+                        for row in await cursor.fetchall()]
+        return await self.db.execute_with_retry(read)

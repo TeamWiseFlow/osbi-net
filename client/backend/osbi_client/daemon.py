@@ -10,8 +10,11 @@ from osbi_contracts.material import material_hash
 from osbi_contracts.urls import canonical_url
 from hunters.wx_mp import MpScanError
 from .browser import Browser, BrowserError
+from .prompts import client_prompts
 from .state import State
 from .cache import LocalCache
+from .graph_cache import GraphCache
+from .material_urls import forbidden_url
 from .server_client import request, ServerError
 
 logger = logging.getLogger(__name__)
@@ -28,9 +31,11 @@ IDLE_BROWSER_SWEEP_SECONDS = 5
 
 class Daemon:
     def __init__(self, data_dir, *, browser=None, transport=None, decision_transport=None, vision_transport=None):
+        client_prompts()
         self.data_dir = data_dir
         self.state = State(data_dir / "client.db")
         self.cache = LocalCache(self.state)
+        self.graph_cache = GraphCache(self.state)
         self.last_cache_cleanup = 0
         self.browser = browser or Browser(data_dir / "browser", warning_handler=self.browser_warning)
         self.transport = transport
@@ -274,12 +279,21 @@ class Daemon:
         valid_meta = {k: str(meta.get(k) or "") for k in SourceMeta.model_fields if k not in {"adapter", "textOnly", "mediaPending"}}
         valid_meta.update(textOnly=True, mediaPending=bool(meta.get("mediaPending")), adapter=meta.get("adapter") or "browser")
         if valid_meta["mediaPending"]:
-            self.state.event("media_pending", "正文图片尚未识别，本次仅提交可用文字", run_id=run_id, level="warning")
+            message = ("正文图片识别未全部完成，部分图片识别失败或暂不可用，本次提交已获取的文字"
+                       if config.vision.enabled else "图片识别未启用，本次提交页面文字")
+            self.state.event("media_pending", message, run_id=run_id,
+                             level="warning" if config.vision.enabled else "info",
+                             details={"url": url})
         links = []
-        for link in material["links"][:200]:
-            record = {**link, "url": material["localMaps"]["urls"][link["id"]],
+        for link in material["links"]:
+            link_url = material["localMaps"]["urls"][link["id"]]
+            if forbidden_url(link_url, config.forbiddenDomains):
+                continue
+            record = {**link, "url": link_url,
                       "role": link.get("role") or "unknown"}
             links.append(record)
+            if len(links) == 200:
+                break
         client_id = self.state.one("SELECT client_id FROM identity")["client_id"]
         url_map = {link["id"]: link["url"] for link in links}
         remote_ids = {"blockIds": [b["id"] for b in material["blocks"][:64]],
@@ -479,15 +493,23 @@ class Daemon:
             # Synchronous ExtractResponse: info receipts are discarded and
             # ontology jobs stay pending for the server's nightly batch.
             result = {k: v for k, v in result.items() if k not in ("infos", "infoCount")}
-            failed = any(e.get("stage") == "selection" for e in result.get("errors", []))
+            selection_errors = [e for e in result.get("errors", []) if e.get("stage") == "selection"]
+            failed = bool(selection_errors)
             self.cache.save_result(row["cache_key"], result, remote_ids, failed=failed)
             state = "failed" if failed else "done"
-            self.state.execute("UPDATE outbox SET state=?,remote_id=?,result=?,remote_ids=?,next_at=?,error='' WHERE id=?",
-                               (state, payload.get("materialId", ""), encode(result), encode(remote_ids), time.time() + 2, row["id"]))
+            error_message = (selection_errors[0].get("message") or "相关性筛选失败") if failed else ""
+            self.state.execute("UPDATE outbox SET state=?,remote_id=?,result=?,remote_ids=?,next_at=?,error=? WHERE id=?",
+                               (state, payload.get("materialId", ""), encode(result), encode(remote_ids), time.time() + 2, error_message, row["id"]))
             if failed:
-                self.state.event("server_job", "共享服务：相关性筛选失败", run_id=row["run_id"], level="error",
-                                 details={"materialId": payload.get("materialId", ""), "errors": result.get("errors", [])})
-                self.acquisition.cancel(row["run_id"], "共享服务提取失败", terminal="failed")
+                self.state.event("server_job", "共享服务：该条材料相关性筛选失败，其余页面继续处理", run_id=row["run_id"], level="error",
+                                 details={"materialId": payload.get("materialId", ""),
+                                          "channel": payload.get("channel", ""),
+                                          "url": payload.get("meta", {}).get("requestedUrl", ""),
+                                          "errors": result.get("errors", [])})
+                # A failed material must not cancel sibling captures/submissions.
+                # Refresh reports the run's failures once all remaining work ends.
+                self.acquisition.seed(self.state.one("SELECT * FROM runs WHERE id=?", (row["run_id"],)))
+                self.acquisition.refresh(row["run_id"])
                 return
             self.state.event("server_job", "共享服务：筛选完成，本体提取进入夜间批处理", run_id=row["run_id"],
                              details={"materialId": payload.get("materialId", ""),
@@ -518,7 +540,8 @@ class Daemon:
                 self.state.event("server_error", str(error), run_id=row["run_id"], level="error",
                                  details={"code": error.code, "status": error.status})
             if state == "failed":
-                self.acquisition.cancel(row["run_id"], str(error), terminal="failed")
+                self.acquisition.seed(self.state.one("SELECT * FROM runs WHERE id=?", (row["run_id"],)))
+                self.acquisition.refresh(row["run_id"])
         except Exception:
             if not self.acquisition.active(row["run_id"]):
                 return

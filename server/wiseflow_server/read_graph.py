@@ -8,9 +8,51 @@ serves. Read-only: the store is never modified.
 """
 from __future__ import annotations
 
+from collections import defaultdict
+
+from fastapi import HTTPException
+
 from .read_model import SEED_CLASS_LABELS, uri_map
 
 _SEED_CLASS_BY_LABEL = {label: short for short, label in SEED_CLASS_LABELS.items()}
+
+
+class GraphIndex:
+    """Read-only URI, alias, name, class and adjacency indexes for one view."""
+
+    def __init__(self, data):
+        self.data = data
+        self.nodes = {node['id']: node for node in data['nodes']}
+        self.aliases, self.names = defaultdict(list), defaultdict(list)
+        self.adjacency, self.classes = defaultdict(list), defaultdict(list)
+        self.ranked = sorted(data['nodes'], key=lambda n: (-n.get('nblocks', 0), n['name'], n['id']))
+        self.display_nodes = sorted(data['nodes'], key=lambda n: (-n.get('nblocks', 0), n['id']))
+        for node in data['nodes']:
+            self.names[node['name']].append(node)
+            for alias in set(node.get('aliases') or []):
+                self.aliases[alias].append(node)
+        for node in self.ranked:
+            for label in {node.get('cls', ''), *(node.get('up') or [])}:
+                self.classes[label].append(node)
+        for edge in data['edges']:
+            self.adjacency[edge['source']].append((edge['target'], edge))
+            self.adjacency[edge['target']].append((edge['source'], edge))
+
+    def resolve(self, value):
+        if value in self.nodes:
+            return value
+        legacy = self.aliases.get(value, ())
+        if len(legacy) == 1:
+            return legacy[0]['id']
+        matches = self.names.get(value) or [node for node in self.nodes.values() if value in node['name']]
+        if len(matches) != 1:
+            raise HTTPException(409 if matches else 404, detail={
+                'message': 'Choose an entity URI' if matches else 'Entity not found', 'candidates': matches})
+        return matches[0]['id']
+
+    def entities(self, text='', label=None):
+        rows = self.classes.get(label, ()) if label else self.ranked
+        return [node for node in rows if text in node['name']]
 
 
 def normalize_graph_data(data: dict, snapshot, class_by_label: dict | None = None) -> dict:

@@ -1,8 +1,8 @@
-"""Report delivery targets: wechat-linux-container, Awada and reserved WeCom.
+"""Report delivery targets: wechat-linux-container, Awada and WeCom webhooks.
 
 Low-level helpers remain available for parity scripts. Report tasks select
 targets by ID from the profile; delivery is dry-run unless the task says
-otherwise. ``wecom-webhook`` is stored but returns ``not_implemented``.
+otherwise. WeCom webhooks support text, Markdown and file attachments.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .awada_publisher import AwadaPublisher
 from .push_wechat_linux_container import WeChatLinuxContainerPusher
+from .push_wecom_webhook import WeComWebhookPusher
 
 SHADOW_AWADA_GROUP_NAME = '临小助升级测试'
 SHADOW_AWADA_CHANNEL_ID = '10854594337574110'
@@ -91,12 +92,12 @@ async def push_to_target(target, text: str, *, file_path: str | None = None,
                          file_name: str | None = None,
                          request_id: str | None = None,
                          file_only: bool = False) -> dict:
-    """Send one configured target; reserved types report not_implemented.
+    """Send text or a file to one configured target.
 
     File delivery uses the same call signature for every target.
     wechat-linux-container has no file endpoint and returns
-    ``file_not_supported`` instead of being skipped by the caller; Awada sends
-    the docx and the reserved webhook reports ``not_implemented``.
+    ``file_not_supported`` instead of being skipped by the caller. Awada and
+    WeCom webhooks support DOCX delivery.
     """
     base = dict(targetId=target.id, type=target.type, label=target.label, sent=False,
                 operation='send_file' if file_only else 'send_text')
@@ -105,7 +106,20 @@ async def push_to_target(target, text: str, *, file_path: str | None = None,
     if not file_only and not text and not file_path:
         return {**base, 'message': 'empty'}
     if target.type == 'wecom-webhook':
-        return {**base, 'message': 'not_implemented'}
+        if file_only and not file_path:
+            return {**base, 'message': 'file_not_found'}
+        try:
+            pusher = WeComWebhookPusher(
+                webhook_url=_cfg(target.config, 'webhookUrl', 'webhook_url'),
+                msg_type=_cfg(target.config, 'msgType', default='text'),
+                mentioned=_cfg(target.config, 'mentioned'))
+            if file_path:
+                result = await pusher.send_file(file_path, file_name=file_name)
+            else:
+                result = await pusher.send_text(text)
+            return {**base, **result}
+        except ValueError:
+            return {**base, 'message': 'invalid_webhook_config'}
     if target.type == 'wechat-linux-container':
         if file_only:
             return {**base, 'message': 'file_not_supported', 'file': str(file_path or '')}
@@ -157,5 +171,5 @@ async def deliver_targets(profile, task, text: str, *, file_path: str | None = N
     elif not any(result.get('message') not in blocked for result in results):
         message = 'all targets disabled or file unsupported' if file_only else 'all targets disabled'
     else:
-        message = '' if sent else 'all targets failed or not implemented'
+        message = '' if sent else 'all targets failed'
     return dict(sent=sent, dryRun=False, targets=results, message=message)

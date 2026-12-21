@@ -5,13 +5,15 @@ keys) lives in ``runtime.yaml``; see ``runtime_config.py``. Environment
 variables remain available as operator overrides for the model and batch knobs,
 but the code no longer hardcodes a channel/schema map.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import time
 import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from osbi_contracts.timeouts import DEFAULT_TIMEOUT_SECONDS, MODEL_TIMEOUT_ENV, resolve_timeout_seconds
 
 from .runtime_config import ConfigError, ServerConfig, load_runtime_config
+from .prompts import SERVER_PROMPT_KEYS
 
 
 @dataclass(frozen=True)
@@ -24,7 +26,7 @@ class Settings:
     ontology_model: str
     fallback_model: str
     concurrency: int = 3
-    timeout: float = 240
+    timeout: float = DEFAULT_TIMEOUT_SECONDS
     ontology_chunk_chars: int = 3000
     ontology_chunk_overlap: int = 200
     ontology_batch_enabled: bool = True
@@ -36,6 +38,8 @@ class Settings:
     schema_path: Path | None = None
     graph_path: Path | None = None
     libraries_path: Path | None = None
+    prompts: dict[str, str] = field(default_factory=dict)
+    _dashboard_base: object | None = field(default=None, repr=False, compare=False)
 
     @property
     def data_dir(self) -> Path:
@@ -68,6 +72,7 @@ class Settings:
         models = config.models
         settings = cls(
             config=config,
+            prompts=dict(config.prompts),
             selected_model=os.environ.get('SELECTED_MODEL', models.selected).strip(),
             performance_model=os.environ.get('PERFORMANCE_MODEL', models.performance).strip(),
             base_url=os.environ.get('SF_BASE_URL', models.base_url).strip(),
@@ -78,7 +83,7 @@ class Settings:
             graph_path=None,
             libraries_path=None,
             concurrency=int(os.environ.get('LLM_CONCURRENT_NUMBER', str(models.concurrency))),
-            timeout=float(os.environ.get('WISEFLOW_LLM_TIMEOUT', str(models.timeout_seconds))),
+            timeout=resolve_timeout_seconds(models.timeout_seconds, 'WISEFLOW_LLM_TIMEOUT', MODEL_TIMEOUT_ENV),
             ontology_chunk_chars=int(os.environ.get('ONTOLOGY_CHUNK_CHARS',
                                                      str(models.ontology_chunk_chars))),
             ontology_chunk_overlap=int(os.environ.get('ONTOLOGY_CHUNK_OVERLAP',
@@ -91,8 +96,8 @@ class Settings:
                                                              str(config.batch.max_seconds)))
         )
         if not all((settings.selected_model, settings.performance_model, settings.ontology_model,
-                    settings.fallback_model, settings.api_key)):
-            raise ValueError('Configure model names and WISEFLOW_LLM_API_KEY (or SF_KEY)')
+                    settings.fallback_model)):
+            raise ValueError('Configure model names in runtime.yaml or the server dashboard')
         if settings.concurrency < 1 or settings.timeout <= 0:
             raise ValueError('LLM concurrency and timeout must be positive')
         if not 0 <= settings.ontology_chunk_overlap < settings.ontology_chunk_chars:
@@ -103,4 +108,5 @@ class Settings:
         ZoneInfo(settings.ontology_batch_timezone)
         if settings.ontology_batch_max_seconds <= 0:
             raise ValueError('ONTOLOGY_BATCH_MAX_SECONDS must be positive')
-        return settings
+        from .dashboard_config import load_settings
+        return load_settings(settings)

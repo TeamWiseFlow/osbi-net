@@ -18,13 +18,24 @@ def _merge_target_secrets(old_profiles, new_profiles):
         for target in profile.get('targets', []):
             target = dict(target)
             config = dict(target.get('config') or {})
-            old_config = (old_targets.get(target.get('id')) or {}).get('config') or {}
-            for key in ('token', 'webhookUrl', 'webhook_url'):
-                if config.get(key) in (None, ''):
-                    if old_config.get(key) not in (None, ''):
-                        config[key] = old_config[key]
-                    else:
-                        config.pop(key, None)
+            old_target = old_targets.get(target.get('id')) or {}
+            old_config = ((old_target.get('config') or {})
+                          if old_target.get('type') == target.get('type') else {})
+            secret_keys = (('token',) if target.get('type') == 'wechat-linux-container' else
+                           ('webhookUrl', 'webhook_url') if target.get('type') == 'wecom-webhook' else ())
+            if secret_keys:
+                if target.get('type') == 'wecom-webhook':
+                    for key in secret_keys:
+                        if isinstance(config.get(key), str):
+                            config[key] = config[key].strip()
+                value = next((config[key] for key in secret_keys if config.get(key) not in (None, '')), None)
+                if value is None:
+                    value = next((old_config[key] for key in secret_keys
+                                  if old_config.get(key) not in (None, '')), None)
+                for key in secret_keys:
+                    config.pop(key, None)
+                if value is not None:
+                    config[secret_keys[0]] = value
             config.pop('tokenConfigured', None)
             config.pop('tokenSuffix', None)
             config.pop('webhookConfigured', None)
@@ -53,6 +64,8 @@ class State(Database):
         CREATE TABLE IF NOT EXISTS source_time_schedules(source_id TEXT PRIMARY KEY,next_at REAL NOT NULL,signature TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS domain_cooldowns(domain TEXT PRIMARY KEY,next_at REAL NOT NULL,strikes INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS report_schedules(profile TEXT NOT NULL,task TEXT NOT NULL,next_at REAL NOT NULL,PRIMARY KEY(profile,task));
+        CREATE TABLE IF NOT EXISTS topnews_history(key TEXT PRIMARY KEY,reported_date TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS topnews_history_imports(name TEXT PRIMARY KEY,modified_ns INTEGER NOT NULL,size INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS weekly_hotspots (
           customer TEXT NOT NULL,channel TEXT NOT NULL,profile TEXT NOT NULL,
           week_end TEXT NOT NULL,board TEXT NOT NULL,uri TEXT NOT NULL,name TEXT NOT NULL,
@@ -100,6 +113,20 @@ class State(Database):
                 conn.execute("ALTER TABLE acquisition_pages ADD COLUMN lane TEXT NOT NULL DEFAULT 'automatic'")
                 conn.execute("ALTER TABLE acquisition_pages ADD COLUMN manual_queued REAL NOT NULL DEFAULT 0")
                 conn.execute("UPDATE acquisition_pages SET lane='manual',manual_queued=CASE WHEN prompt_started>0 THEN prompt_started ELSE created END WHERE state='waiting_for_user' OR id IN (SELECT return_page FROM browser_profiles WHERE mode='headed')")
+            if "manual_started" not in page_columns:
+                conn.execute("ALTER TABLE acquisition_pages ADD COLUMN manual_started REAL NOT NULL DEFAULT 0")
+                # Old switch failures never reached a prompt. Require confirmation
+                # before replaying any workflow whose outcome was lost.
+                recovered = conn.execute("UPDATE acquisition_pages SET state='pending',browser=json_set(browser,'$.replayConfirmation',json('true')),updated=? WHERE lane='manual' AND state='interrupted' AND error='浏览器切换失败，请检查后重新执行' AND run_id IN (SELECT id FROM runs WHERE state NOT IN ('succeeded','failed','cancelled'))", (time.time(),)).rowcount
+                if recovered:
+                    conn.execute("INSERT INTO events(at,kind,level,message,run_id,details) VALUES (?,?,?,?,?,?)",
+                                 (time.time(), "browser_switch_recovered", "warning", "已恢复旧版本遗留的浏览器切换失败人工项", "", encode({"pageCount": recovered})))
+            profile_columns = {row[1] for row in conn.execute("PRAGMA table_info(browser_profiles)")}
+            for name, definition in (("switch_target", "TEXT NOT NULL DEFAULT ''"),
+                                     ("switch_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                                     ("switch_next_at", "REAL NOT NULL DEFAULT 0")):
+                if name not in profile_columns:
+                    conn.execute(f"ALTER TABLE browser_profiles ADD COLUMN {name} {definition}")
             if not had_page_queue:
                 for legacy in conn.execute("SELECT source,browser FROM runs WHERE state NOT IN ('succeeded','failed','cancelled')").fetchall():
                     source, browser = json.loads(legacy[0]), json.loads(legacy[1])

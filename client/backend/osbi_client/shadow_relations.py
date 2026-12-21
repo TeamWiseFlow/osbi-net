@@ -34,16 +34,12 @@ MENTION_PREDICATE = '提及'
 EMPHASIS_PREDICATE = '强调'
 LEADER_LIKE_LABELS = {'调研视察'}
 RELEVANT_BOARDS = {'社区治理', '基层党建', '政策速递', '数字社区'}
-SHANGHAI_HINTS = ('上海', '静安', '黄浦', '长宁', '虹口', '杨浦', '普陀',
-                  '徐汇', '浦东', '闵行', '宝山', '嘉定', '松江', '青浦',
-                  '奉贤', '金山', '崇明')
+TERRITORY_HINTS = ()
 PRIOR_SIMILARITY_THRESHOLD = 0.62
 MAX_PRIORS_PER_POLICY = 2
-NOISE_IMPLEMENTERS = {'党中央', '国务院', '中共中央', '上海市', '上海市人民政府',
-                      '中共上海市委', '中共上海市委办公厅', '上海市人民政府办公厅'}
+NOISE_IMPLEMENTERS = {'党中央', '国务院', '中共中央'}
 GENERIC_POLICY_TERMS = (
-    '上海市人民政府办公厅', '上海市人民政府', '中共上海市委办公厅', '中共上海市委',
-    '上海市', '关于', '的通知', '通知', '若干', '规定', '办法', '意见', '实施方案',
+    '关于', '的通知', '通知', '若干', '规定', '办法', '意见', '实施方案',
     '行动计划', '规划', '措施', '试行', '修订', '草案', '征求意见稿', '十五五',
     '十四五', '发展', '建设', '管理', '工作', '推动', '加强', '进一步', '持续',
     '实施', '促进', '完善', '提升', '支持', '加快', '深化', '全面', '高质量',
@@ -294,13 +290,13 @@ def _score_chain(policy: dict, classified: dict) -> float:
     implementers = classified['implementers']
     street = [item for item in implementers if item['entity']['label'] in STREET_LABELS]
     actions = [item for item in implementers if item['entity']['label'] in ACTION_LABELS]
-    shanghai = [item for item in implementers
-                if any(hint in (item['entity'].get('region') or '')
-                       or hint in item['entity'].get('name', '')
-                       for hint in SHANGHAI_HINTS)]
+    local = [item for item in implementers
+             if any(hint in (item['entity'].get('region') or '')
+                    or hint in item['entity'].get('name', '')
+                    for hint in TERRITORY_HINTS)]
     score = 6.0 * min(len(street), 2)
     score += 3.0 * min(len(actions), 2)
-    score += 3.0 * min(len(shanghai), 2)
+    score += 3.0 * min(len(local), 2)
     score += 3.0 if classified['lineage'] else 0.0
     score += 2.0 if classified['emphasis'] else 0.0
     score += 2.0 if policy.get('prior') else 0.0
@@ -402,41 +398,41 @@ def _action_implementers(chain: dict) -> list:
 
 def _render_chain(index: int, chain: dict, board: str | None) -> list:
     policy = chain['policy']
-    dates = '、'.join(policy['dates']) or '无日期'
+    dates = '、'.join(policy['dates']) or 'date unknown'
     lines = [f"{index}. 《{_display_name(policy['name'])}》"
-             f"（{policy['label']}；材料日期 {dates}）"]
+             f"（{policy['label']}；source date {dates}）"]
     if policy.get('prior'):
         prior = policy['prior'][0]
-        lines.append(f"   此前相关政策（{prior['weekEnd']}）：{prior['topic']}")
+        lines.append(f"   Previously related policy（{prior['weekEnd']}）：{prior['topic']}")
     if chain['lineage']:
         for item in chain['lineage'][:3]:
-            lines.append(f"   上位/依据政策：{_format_entity(item)}"
+            lines.append(f"   Parent or basis policy: {_format_entity(item)}"
                          f"（{item['evidence']['date']}）")
     else:
-        lines.append("   上位/依据政策：图谱未提供"
-                     "（本条政策本身不是它的上位政策）")
+        lines.append("   Parent or basis policy: not evidenced in the graph"
+                     " (the policy itself is not its own parent)")
     emphasis = [item for item in chain.get('emphasis', [])
                 if _is_target_leader_entity_item(item)]
     for item in emphasis[:2]:
-        lines.append(f"   领导讲话强调：{_format_entity(item)}")
+        lines.append(f"   Explicit statement emphasis: {_format_entity(item)}")
     for item in chain['issuers'][:3]:
-        lines.append(f"   发布机关：{_format_entity(item)}")
+        lines.append(f"   Issuing organization: {_format_entity(item)}")
     action_impls = [item for item in _action_implementers(chain)
                     if not _is_non_target_leader_item(item)]
     org_impls = [item for item in chain['implementers']
                  if item not in action_impls and not _is_non_target_leader_item(item)]
     for item in action_impls[:4]:
-        lines.append(f"   落实/响应（直接边，街道/行动）：{_format_entity(item)}"
-                     f"（材料日期 {item['evidence']['date']}）")
+        lines.append(f"   Implementation or response (direct action edge): {_format_entity(item)}"
+                     f"（source date {item['evidence']['date']}）")
     if not board:
         for item in org_impls[:2]:
-            lines.append(f"   机构层面实施（非街道行动）：{_format_entity(item)}"
-                         f"（材料日期 {item['evidence']['date']}）")
+            lines.append(f"   Organization-level implementation: {_format_entity(item)}"
+                         f"（source date {item['evidence']['date']}）")
     mentions = [item for item in chain['mentions']
                 if (item['entity'].get('label') not in {'人物', '领导干部', '调研视察'}
                     or _is_target_leader_entity_item(item))]
     for item in mentions[:2]:
-        lines.append(f"   同篇提及（非落实）：{_format_entity(item)}")
+        lines.append(f"   Mention in the same source (not implementation): {_format_entity(item)}")
     return lines
 
 
@@ -451,20 +447,21 @@ def format_relation_brief(dossier: dict, *, board: str | None = None,
     chains = chains[:max_chains]
     if not chains:
         return ''
-    lines = ['【图谱关系线索】',
-             '说明：标注“落实/响应（直接边）”的是图直接边，可作为落实判断；'
-             '“同篇提及”只是线索，不能写成已落实。日期为材料日期，不是政策发布日期。'
-             '不同政策的关系不得混用：每条热点只写该政策自己的上位/此前政策。']
+    lines = ['Graph relation evidence',
+             'Direct implementation or response edges support implementation claims. '
+             'A mention in the same source does not establish implementation. Dates describe '
+             'the source, not necessarily policy publication. Keep each policy with its own '
+             'evidenced parent or earlier policy; do not combine unrelated chains.']
     direct = [chain for chain in chains if (board and _action_implementers(chain))
               or (not board and chain['implementers'])]
     if board and direct:
         preferred = []
         for chain in direct[:2]:
             for item in _action_implementers(chain)[:1]:
-                preferred.append(f"{_format_entity(item)}落实《"
+                preferred.append(f"{_format_entity(item)} implements 《"
                                  f"{_display_name(chain['policy']['name'])}》")
         if preferred:
-            lines.append('【本方向必须围绕的直接链路】' + '；'.join(preferred))
+            lines.append('Selected direct evidence for this board: ' + '；'.join(preferred))
     for index, chain in enumerate(chains, 1):
         lines.extend(_render_chain(index, chain, board))
     return '\n'.join(lines)
@@ -501,9 +498,9 @@ def format_relation_markdown(dossier: dict, *, max_chains: int = 6) -> str:
 def configure(*, territory_hints=None, relevantBoards=None,
               noiseImplementers=None, genericPolicyTerms=None):
     """Override node territory hints used by policy/action relevance scoring."""
-    global SHANGHAI_HINTS, RELEVANT_BOARDS, NOISE_IMPLEMENTERS, GENERIC_POLICY_TERMS
-    if territory_hints:
-        SHANGHAI_HINTS = tuple(str(value) for value in territory_hints)
+    global TERRITORY_HINTS, RELEVANT_BOARDS, NOISE_IMPLEMENTERS, GENERIC_POLICY_TERMS
+    if territory_hints is not None:
+        TERRITORY_HINTS = tuple(str(value) for value in territory_hints)
     if relevantBoards:
         RELEVANT_BOARDS = set(relevantBoards)
     if noiseImplementers:

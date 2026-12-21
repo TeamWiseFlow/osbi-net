@@ -26,6 +26,9 @@ _WECHAT_CLICK_VERIFY = (
     "const el = els.find(e => (e.innerText || '').trim() === '去验证' && e.offsetParent !== null); "
     "if (el) {el.click(); return true;} return false;})()"
 )
+_WECHAT_EMPTY_PROBE = (
+    "(() => ({url: location.href, bodyText: document.body?.innerText || ''}))()"
+)
 # Production capture.mjs scroll pass: trigger lazy lists/images, stop when the
 # bottom is reached and the height stops growing, then return to the top.
 _SCROLL_SETTLE = (
@@ -42,9 +45,10 @@ _SCROLL_SETTLE = (
 
 
 class BrowserError(RuntimeError):
-    def __init__(self, code, message):
+    def __init__(self, code, message, *, action=""):
         super().__init__(message)
         self.code = code
+        self.action = action
 
 
 _VERIFICATION_TEXTS = ("请完成安全验证", "完成验证后即可继续访问", "当前位置异常",
@@ -92,7 +96,7 @@ class Browser:
             payload["expectedGeneration"] = page["generation"]
         entry = self.root / "dist/cli.js"
         if not self.node or not entry.exists():
-            raise BrowserError("RUNTIME_MISSING", "浏览器运行时未安装，请运行客户端安装脚本")
+            raise BrowserError("RUNTIME_MISSING", "浏览器运行时未安装，请运行客户端安装脚本", action=action)
         # The headed mode is a session property: once a session starts headed, every
         # later command must keep passing --headed. Otherwise the CLI re-derives
         # headless:true for commands like `open` and its re-start conflicts with the
@@ -125,14 +129,14 @@ class Browser:
         except asyncio.TimeoutError as error:
             proc.kill()
             await proc.wait()
-            raise BrowserError("OUTCOME_UNKNOWN", "浏览器操作结果未知，请检查会话状态后处理") from error
+            raise BrowserError("OUTCOME_UNKNOWN", "浏览器操作结果未知，请检查会话状态后处理", action=action) from error
         try:
             result = json.loads(out)
             if not result.get("ok"):
                 error = result.get("error", {})
                 code = error.get("code", "BROWSER_ERROR")
                 detail = error.get("message", "")
-                raise BrowserError(code, f"浏览器操作失败：{code}" + (f"（{detail[:160]}）" if detail else ""))
+                raise BrowserError(code, f"浏览器操作失败：{code}" + (f"（{detail[:160]}）" if detail else ""), action=action)
             data = result.get("data", {})
             if page and action == "lease.acquire":
                 page["generation"] = result.get("meta", {}).get("generation")
@@ -144,7 +148,7 @@ class Browser:
                     self.warning_handler(warning)
             return data
         except (ValueError, TypeError) as error:
-            raise BrowserError("OUTCOME_UNKNOWN", "浏览器未返回有效操作结果") from error
+            raise BrowserError("OUTCOME_UNKNOWN", "浏览器未返回有效操作结果", action=action) from error
 
     async def _wechat_gate(self, session, lease):
         """Wait for the WeChat article body; click the gate's '去验证' once.
@@ -238,11 +242,22 @@ class Browser:
             raise BrowserError("CAPTURE_UNSUPPORTED", "表格或元数据结构暂不支持可靠解析，本页面未提交")
         capture = {"requestedUrl": url, "finalUrl": dom["url"], "canonicalUrl": canonical_url(dom["url"]),
                    "capturedAt": datetime.now(timezone.utc).isoformat(), "status": {"access": "ok", "load": "ready"}, "dom": dom}
-        # All browser commands are done; VL enrichment holds no lease.
+        # Enrichment itself performs no browser commands.
         if enricher is not None and enricher.enabled:
             capture = await enricher.enrich(capture)
         material = index_snapshot(capture, seed_meta)
         if not material["blocks"] and not material["links"]:
+            # WeChat can redirect after the stable DOM read. Recheck the same
+            # leased page before treating a blank captcha as an empty article.
+            if any(urlsplit(value).hostname == "mp.weixin.qq.com" for value in (url, dom["url"])):
+                try:
+                    current = (await self.command(session, "eval", {"expression": _WECHAT_EMPTY_PROBE}, lease))["result"]
+                except BrowserError as error:
+                    if "context was destroyed" in str(error) or "navigation" in str(error).lower():
+                        raise BrowserError("PAGE_CHANGED", "页面正在跳转，请稍后重试") from error
+                    raise
+                if _verification_required(current):
+                    raise BrowserError("VERIFICATION_REQUIRED", "请在浏览器中完成登录或验证")
             raise BrowserError("CAPTURE_EMPTY", "页面未获取到正文或有效链接")
         images = material.get("localMaps", {}).get("images") or {}
         if enricher is not None and enricher.enabled:

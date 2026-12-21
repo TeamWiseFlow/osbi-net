@@ -1,24 +1,24 @@
-"""Deterministic leader locality rules for the Shanghai/Jing'an report preset.
+"""Deterministic leader locality rules configured by the report owner.
 
 Grassroots posts require an actual leader title. Concurrent city committee titles
-follow their substantive district post. These rules rank this report preset only;
-they never restrict which locations can enter the shared graph.
+follow their substantive district post. Locality ranking requires a configured
+city or district and never restricts admission to the shared graph.
 """
 from __future__ import annotations
 import re
 
-TARGET_CITY = '上海'
-TARGET_DISTRICT = '静安'
+TARGET_CITY = ''
+TARGET_DISTRICT = ''
 LEADER_TITLE_TERMS = ('市委书记', '市委副书记', '市长', '副市长', '区委书记', '区委副书记', '区长', '副区长', '区委常委', '部长', '政法委书记', '人大常委会主任', '政协主席')
 LEADER_VERBS = ('调研', '考察', '走访', '出席', '讲话', '强调', '致辞', '主持', '参加', '参观', '指出', '表示', '要求')
 LEADER_ACTIVITY_RE = re.compile(f'(?:{'|'.join(LEADER_TITLE_TERMS)})[一-龥]{{1,8}}(?:{'|'.join(LEADER_VERBS)})')
 NOTICE_MARKERS = ('活动时间', '活动地点', '指导单位', '主办单位', '协办单位', '扫描二维码', '点击蓝字', '预约')
-CITY_LEADER_TERMS = ('市委书记', '市长', '副市长', '市委常委', '市委副书记', '上海市委')
+CITY_LEADER_TERMS = ('市委书记', '市长', '副市长', '市委常委', '市委副书记')
 CONCURRENT_CITY_TITLES = ('市委常委',)
 DISTRICT_POST_TERMS = ('区委书记', '区委副书记', '区长', '副区长', '区委常委')
-OTHER_DISTRICTS = ('黄浦区', '长宁区', '虹口区', '杨浦区', '普陀区', '徐汇区', '浦东新区', '闵行区', '宝山区', '嘉定区', '松江区', '青浦区', '奉贤区', '金山区', '崇明区')
-OTHER_DISTRICT_SHORT = ('黄浦', '长宁', '虹口', '杨浦', '普陀', '徐汇', '浦东', '闵行', '宝山', '嘉定', '松江', '青浦', '奉贤', '金山', '崇明')
-JINGAN_TERRITORY = (TARGET_DISTRICT, '临汾', '彭浦', '大宁', '共和新路', '宝山路', '芷江西路', '北站', '江宁路', '石门二路', '南京西路', '曹家渡', '静安寺', '天目西路')
+OTHER_DISTRICTS = ()
+OTHER_DISTRICT_SHORT = ()
+TARGET_TERRITORY = ()
 OTHER_PROVINCES = ('北京', '天津', '重庆', '河北', '山西', '内蒙古', '辽宁', '吉林', '黑龙江', '江苏', '浙江', '安徽', '福建', '江西', '山东', '河南', '湖北', '湖南', '广东', '广西', '海南', '四川', '贵州', '云南', '西藏', '陕西', '甘肃', '青海', '宁夏', '新疆')
 KNOWN_NATIONAL_LEADERS = {'习近平', '李强', '赵乐际', '王沪宁', '蔡奇', '丁薛祥', '李希', '韩正'}
 NATIONAL_MARKERS = ('中共中央', '中央政治局', '国务院', '全国人大', '全国政协', '中央纪委', '中央军委', '国家主席', '总书记')
@@ -54,11 +54,11 @@ def _is_explicit_target(sentence: str) -> bool:
         return False
     if _concurrent_other_district(sentence):
         return False
-    if TARGET_DISTRICT in sentence:
+    if TARGET_DISTRICT and TARGET_DISTRICT in sentence:
         if not _mentions_other_district(sentence, allow_short=False):
             return True
-        return TARGET_CITY in sentence and any((term in sentence for term in CITY_LEADER_TERMS))
-    return TARGET_CITY in sentence and any((term in sentence for term in CITY_LEADER_TERMS))
+        return bool(TARGET_CITY) and TARGET_CITY in sentence and any((term in sentence for term in CITY_LEADER_TERMS))
+    return bool(TARGET_CITY) and TARGET_CITY in sentence and any((term in sentence for term in CITY_LEADER_TERMS))
 
 def _is_explicit_other(sentence: str) -> bool:
     if _mentions_other_district(sentence, allow_short=False):
@@ -68,7 +68,9 @@ def _is_explicit_other(sentence: str) -> bool:
     return '省' in sentence or '自治区' in sentence
 
 def _context_is_target(context: str) -> bool:
-    target = TARGET_DISTRICT in context or TARGET_CITY in context or any((place in context for place in JINGAN_TERRITORY))
+    target = ((bool(TARGET_DISTRICT) and TARGET_DISTRICT in context)
+              or (bool(TARGET_CITY) and TARGET_CITY in context)
+              or any(place in context for place in TARGET_TERRITORY))
     if not target:
         return False
     other = _mentions_other_district(context, allow_short=True) or any((province in context for province in OTHER_PROVINCES))
@@ -116,7 +118,12 @@ def is_national_leader(text: str) -> bool:
     categories = classify_leader_text(text)
     return 'national' in categories and 'target' not in categories
 
+def has_target_locality() -> bool:
+    return bool(TARGET_CITY or TARGET_DISTRICT or TARGET_TERRITORY)
+
 def is_non_target_leader(text: str) -> bool:
+    if not has_target_locality():
+        return False
     categories = classify_leader_text(text)
     return 'other' in categories and 'target' not in categories and ('national' not in categories)
 
@@ -127,9 +134,9 @@ def is_target_jurisdiction(text: str) -> bool:
     text = text or ''
     if _concurrent_other_district(text):
         return False
-    if TARGET_DISTRICT in text and any((term in text for term in LEADER_TITLE_TERMS)):
+    if TARGET_DISTRICT and TARGET_DISTRICT in text and any((term in text for term in LEADER_TITLE_TERMS)):
         return True
-    if TARGET_CITY in text and any((term in text for term in CITY_LEADER_TERMS)):
+    if TARGET_CITY and TARGET_CITY in text and any((term in text for term in CITY_LEADER_TERMS)):
         return True
     if any((term in text for term in LEADER_TITLE_TERMS)) and _context_is_target(text[:300]):
         return True
@@ -142,18 +149,20 @@ def _locality_tier_from_text(text: str) -> str:
         return 'other_province'
     if '省' in text or '自治区' in text:
         return 'other_province'
-    if any((place in text for place in JINGAN_TERRITORY)):
+    if any((place in text for place in TARGET_TERRITORY)):
         return 'target'
     if _mentions_other_district(text, allow_short=True):
         return 'other_district'
     if any((marker in text for marker in NATIONAL_LOCALITY_MARKERS)):
         return 'national'
-    if TARGET_CITY in text or '市委' in text or '市政府' in text:
+    if TARGET_CITY and TARGET_CITY in text:
         return 'shanghai'
     return ''
 
 def locality_tier(text: str, publisher: str='') -> str:
     text = str(text or '')
+    if not has_target_locality():
+        return 'unknown'
     for candidate in (publisher, text[:200], text):
         tier = _locality_tier_from_text(candidate)
         if tier:
@@ -175,17 +184,17 @@ def configure(*, targetCity=None, targetDistrict=None, targetTerritory=None,
               nationalTitles=None, leaderTitleTerms=None, leaderVerbs=None,
               concurrentCityTitles=None, districtPostTerms=None):
     """Override node locality/leader rules. Omitted values keep the defaults."""
-    global TARGET_CITY, TARGET_DISTRICT, JINGAN_TERRITORY, CITY_LEADER_TERMS
+    global TARGET_CITY, TARGET_DISTRICT, TARGET_TERRITORY, CITY_LEADER_TERMS
     global OTHER_DISTRICTS, OTHER_DISTRICT_SHORT, OTHER_PROVINCES
     global KNOWN_NATIONAL_LEADERS, NATIONAL_MARKERS, NATIONAL_TITLES
     global LEADER_TITLE_TERMS, LEADER_VERBS, LEADER_ACTIVITY_RE
     global CONCURRENT_CITY_TITLES, DISTRICT_POST_TERMS
-    if targetCity:
+    if targetCity is not None:
         TARGET_CITY = str(targetCity)
-    if targetDistrict:
+    if targetDistrict is not None:
         TARGET_DISTRICT = str(targetDistrict)
-    if targetTerritory:
-        JINGAN_TERRITORY = tuple(str(value) for value in targetTerritory)
+    if targetTerritory is not None:
+        TARGET_TERRITORY = tuple(str(value) for value in targetTerritory)
     if cityLeaderTerms:
         CITY_LEADER_TERMS = tuple(str(value) for value in cityLeaderTerms)
     if otherDistricts:

@@ -7,6 +7,7 @@ Errors stay bounded and redacted.
 import ssl
 from urllib.parse import urlsplit
 import httpx
+from osbi_contracts.timeouts import MODEL_TIMEOUT_ENV, resolve_timeout_seconds
 
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
@@ -49,7 +50,10 @@ async def request(config, method, path, payload=None, *, transport=None):
     except (OSError, ValueError) as error:
         raise ServerError("共享服务证书配置无效，请检查自定义 CA 设置", code="tls_configuration_error") from error
     selection = method.upper() == "POST" and urlsplit(path).path == "/v1/materials/extract"
-    read_timeout = config.selectionReadTimeoutSeconds if selection else config.timeoutSeconds
+    read_timeout = resolve_timeout_seconds(
+        config.selectionReadTimeoutSeconds if selection else config.timeoutSeconds,
+        *(['OSBI_SELECTION_READ_TIMEOUT_SECONDS'] if selection else []),
+        'OSBI_SERVER_READ_TIMEOUT_SECONDS', MODEL_TIMEOUT_ENV)
     timeout = httpx.Timeout(config.timeoutSeconds, connect=min(10, config.timeoutSeconds), read=read_timeout)
     try:
         async with httpx.AsyncClient(verify=verify, timeout=timeout, transport=transport,
@@ -71,7 +75,7 @@ async def request(config, method, path, payload=None, *, transport=None):
     except ServerError:
         raise
     except httpx.ReadTimeout as error:
-        raise ServerError(f"等待共享服务响应超时（读取等待 {read_timeout} 秒），请求可能仍在服务端处理中",
+        raise ServerError(f"等待共享服务响应超时（读取等待 {read_timeout:g} 秒），请求可能仍在服务端处理中",
                           code="read_timeout") from error
     except httpx.ConnectTimeout as error:
         raise ServerError("连接共享服务超时，请检查网络和服务地址", code="connect_timeout") from error
