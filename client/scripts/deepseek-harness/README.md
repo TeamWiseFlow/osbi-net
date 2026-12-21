@@ -80,7 +80,7 @@ bash deploy-dsh-feishu.sh --print-overlay
 
 ## Ubuntu tarball installation
 
-The `v0.1.1` tarball includes the current client backend, pinned DSH host and native
+The `v0.1.2` tarball includes the current client backend, pinned DSH host and native
 runtime, plus the reviewed `dsh-feishu` source and production npm dependencies.
 It creates and enables exactly two user services: `osbi-client.service` and
 `dsh-feishu.service`. No extra bridge deployment command is needed.

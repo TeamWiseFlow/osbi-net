@@ -78,11 +78,11 @@ systemctl --user start dsh-feishu.service
 
 ```bash
 curl -fsSL https://raw.atomgit.com/wiseflow/osbi-net/raw/dev/client/install-atomgit.sh -o /tmp/osbi-install.sh
-bash /tmp/osbi-install.sh --tag v0.1.1 --proxy http://127.0.0.1:7890 \
+bash /tmp/osbi-install.sh --tag v0.1.2 --proxy http://127.0.0.1:7890 \
   --github-proxy https://ghfast.top --wechat-container mimicwx-linux
 ```
 
-`v0.1.1` tarball 包含上述安装器和运行时改动。只更新安装脚本不会改变已经发布的归档；
+`v0.1.2` tarball 包含上述安装器和运行时改动。只更新安装脚本不会改变已经发布的归档；
 每个新版本在 `dev` 合入 `master` 后，从对应 tag 构建。
 
 通过 `--root /absolute/program/path` 修改程序目录。运行环境覆盖项可写入
