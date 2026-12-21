@@ -80,7 +80,7 @@ bash deploy-dsh-feishu.sh --print-overlay
 
 ## Ubuntu tarball installation
 
-The next tarball includes the current client backend, pinned DSH host and native
+The `v0.1.1` tarball includes the current client backend, pinned DSH host and native
 runtime, plus the reviewed `dsh-feishu` source and production npm dependencies.
 It creates and enables exactly two user services: `osbi-client.service` and
 `dsh-feishu.service`. No extra bridge deployment command is needed.
@@ -94,9 +94,8 @@ locally. Existing provider/model patches are preserved. For model setup, stop
 close the launcher and restart the service. This prevents a second Web process
 from conflicting with the bridge's Web port.
 
-These changes require a newly built release; existing tarballs retain the earlier
-bridge layout. Development changes do not trigger a new build. Versioning and
-publication are planned for the next `dev` → `master` release. To reuse a currently
-published tarball's Python/Node/browser resources with newer source in the
-meantime, follow [Reuse a tarball runtime with current source](../../README.md#reuse-a-tarball-runtime-with-current-source),
+The `v0.1.0` tarball retains the earlier bridge layout. Development changes do not
+trigger a new build; each new release is tagged after merging `dev` into `master`.
+To reuse a published tarball's Python/Node/browser resources with newer source,
+follow [Reuse a tarball runtime with current source](../../README.md#reuse-a-tarball-runtime-with-current-source),
 including its `OSBI_MCP` and `DSH_RUNTIME` overrides.
