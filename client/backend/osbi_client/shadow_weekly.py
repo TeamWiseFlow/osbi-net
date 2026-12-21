@@ -7,6 +7,7 @@ import re
 
 from osbi_contracts.prompts import render_prompt
 from .prompts import default_prompt
+from .report_topics import WEEKLY_TOPIC_MAX_ATTEMPTS
 
 from .shadow_llm import LlmError, ReportLlm
 from .shadow_relations import format_relation_markdown
@@ -394,23 +395,36 @@ async def write_weekly(llm: ReportLlm | None, focus_by_board: dict, *,
                        analyst_prompt: str = '', services=None,
                        prior_policies=None) -> dict:
     """Per-board sections + combined analysis; deterministic on any failure."""
-    focus_by_board = {board: {**focus, 'items': focus['items'][:max_items]}
-                      for board, focus in focus_by_board.items()}
-    results, omitted = {}, {}
+    results, omitted, accepted, attempts = {}, {}, {}, {}
     for board, focus in focus_by_board.items():
-        section = await _section(
-            llm, board, focus['items'], max_items,
-            relations=focus['brief'], style=focus['type'],
-            prompt=focus.get('prompt') or '', format=focus.get('format', 'four-part'))
-        if section['markdown']:
-            results[board] = section
-        else:
+        batches = [focus]
+        if focus['type'] == 'topic':
+            batches.extend(focus.get('retryBatches', [])[:WEEKLY_TOPIC_MAX_ATTEMPTS - 1])
+            attempts[board] = []
+        for batch in batches:
+            batch = {key: value for key, value in batch.items() if key != 'retryBatches'}
+            batch['items'] = batch['items'][:max_items]
+            section = await _section(
+                llm, board, batch['items'], max_items,
+                relations=batch['brief'], style=batch['type'],
+                prompt=batch.get('prompt') or '', format=batch.get('format', 'four-part'))
+            if board in attempts:
+                attempts[board].append(dict(
+                    articleIds=[item['articleId'] for item in batch['items']],
+                    source=section['source']))
+            if section['markdown']:
+                results[board] = section
+                accepted[board] = batch
+                break
+            if section['source'] != 'empty:no_substantive_practice':
+                break
+        if board not in results:
             omitted[board] = section['source']
     if services is not None:
         from .report_topics import selected_services
         from .shadow_candidates import weekly_dossier
         from .shadow_relations import build_relation_dossier, format_relation_brief
-        approved = selected_services(services, focus_by_board, boards=results)
+        approved = selected_services(services, accepted, boards=results)
         dossier = weekly_dossier(approved, from_date=from_date, to_date=to_date,
                                   boards=list(results))
         relations = build_relation_dossier(approved, from_date=from_date, to_date=to_date,
@@ -421,7 +435,7 @@ async def write_weekly(llm: ReportLlm | None, focus_by_board: dict, *,
                     markdown=report_markdown(from_date, to_date, {}, '') + '\n\n' + EMPTY_REPORT,
                     pushText=push_text(EMPTY_REPORT, datetime.now().strftime('%Y-%m-%d'), intro=weekly_intro),
                     combinedSource='empty:no_substantive_content', model='', omittedBoards=omitted,
-                    dossier={})
+                    dossier={}, acceptedFocus=accepted, selectionAttempts=attempts)
     combined = await _combined(llm, results, _date_range(from_date, to_date),
                                relations=relation_brief,
                                analyst_prompt=analyst_prompt)
@@ -437,4 +451,5 @@ async def write_weekly(llm: ReportLlm | None, focus_by_board: dict, *,
                                    intro=weekly_intro),
                 combinedSource=combined.get('source'),
                 combinedRaw=combined.get('rawReply', '')[:2000],
-                model=llm.model if llm else '', dossier=dossier, omittedBoards=omitted)
+                model=llm.model if llm else '', dossier=dossier, omittedBoards=omitted,
+                acceptedFocus=accepted, selectionAttempts=attempts)

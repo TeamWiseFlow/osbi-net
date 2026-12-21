@@ -677,6 +677,15 @@ enriches graph context, analysis and digest. Summary/digest articles are exclude
 With no topic rules, existing action/policy selection remains available; **evidence**
 selects original articles without requiring a qualifying graph.
 
+For original-article or topic-rule selection, the configured count is the maximum
+number of articles in each writing batch. If the writer explicitly declines the
+entire batch, the next ranked, deduplicated batch is tried, up to three batches
+total. Writing stops at the first batch that produces content; partial output is
+not topped up. Model errors and empty replies retain the existing factual fallback
+without advancing to another batch. Graph context, combined analysis, digest and
+coverage recording use only the final written batch. With a count of one, the
+writer therefore tries at most three articles, one at a time.
+
 **Weekly writing format** defaults to a four-part brief: `Topic` is Heading 3;
 `Actors`, `Practices` and `Implications` are body paragraphs. Local prompts may
 keep the existing Chinese headings.

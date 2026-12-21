@@ -28,8 +28,8 @@ from .shadow_relations import (
 )
 from .shadow_snapshot import SnapshotService, article_view
 from .report_settings import ReportTopicRules
-from .report_topics import (article_excerpt, article_text, local_article_ids, matching_terms,
-                            subset_snapshot)
+from .report_topics import (WEEKLY_TOPIC_MAX_ATTEMPTS, article_excerpt, article_text,
+                            local_article_ids, matching_terms, subset_snapshot)
 from .weekly_history import COMMENTARY_FLAGS, classify_repeat
 
 logger = logging.getLogger(__name__)
@@ -765,7 +765,7 @@ def _policy_focus(services, relation_dossier: dict, board: str,
 
 def _topic_focus(service, board: str, from_date: str, to_date: str,
                  top_n: int, *, rules=None, local_rules=None, territory=(),
-                 priors=None) -> dict:
+                 priors=None, max_attempts: int = 1) -> dict:
     """Select whole articles by configured topic, independent of graph density."""
     from datetime import date
     rules = rules or ReportTopicRules()
@@ -828,26 +828,36 @@ def _topic_focus(service, board: str, from_date: str, to_date: str,
                          local=local, graph=min(len(article['edgeKeys']), 6)))
     rows.sort(key=lambda row: (bool(row['prior']), -row['score'], -row['local'],
                                -row['graph'], row['item']['articleId']))
-    selected = _dedupe_economy_rows(rows, top_n)
+    selected = _dedupe_economy_rows(rows, top_n * max_attempts)
+    selection = dict(candidates=len(window), eligible=len(rows), rejected=dict(rejected))
+    batches = [_topic_batch(board, selected[start:start + top_n], rules, selection)
+               for start in range(0, len(selected), top_n)]
+    focus = batches[0] if batches else _topic_batch(board, [], rules, selection)
+    if len(batches) > 1:
+        focus['retryBatches'] = batches[1:]
+    logger.info('weekly topic selection: board=%s eligible=%s selected=%s rejected=%s',
+                board, len(rows), len(focus['items']), dict(rejected))
+    return focus
+
+
+def _topic_batch(board: str, rows: list, rules, selection: dict) -> dict:
+    """Build one writing batch with only its own source material and notes."""
     lines = ['【按本板块主题选出的原文材料；图谱关系仅作证据补充】']
     for label, values in [('主题', rules.focusKeywords), ('场景', rules.focusContexts),
                           ('具体做法', rules.practiceKeywords)]:
         if values:
             lines.append(label + '条件：' + '、'.join(values))
-    for index, row in enumerate(selected, 1):
+    for index, row in enumerate(rows, 1):
         item = row['item']
         lines.append(f"{index}. {item['title']}（{item['publisher']}，{item['publishedDate']}）")
         if row['prior']:
             lines.append('跨周提示：只写本周新增材料中的进展，不复述此前内容。')
     lines.append('仅写材料证实的具体做法和适用范围；没有实质性做法或主题不符时允许留空，不编造本地启示。')
-    selection = dict(candidates=len(window), eligible=len(rows), rejected=dict(rejected),
-                     selected=[dict(articleId=row['item']['articleId'], score=row['score'],
-                                    hits=row['item']['topicHits']) for row in selected])
-    logger.info('weekly topic selection: board=%s eligible=%s selected=%s rejected=%s',
-                board, len(rows), len(selected), dict(rejected))
-    return dict(type='topic', board=board, items=[row['item'] for row in selected],
-                hotspots=[row['hotspot'] for row in selected], brief='\n'.join(lines),
-                selection=selection)
+    return dict(type='topic', board=board, items=[row['item'] for row in rows],
+                hotspots=[row['hotspot'] for row in rows], brief='\n'.join(lines),
+                selection={**selection, 'selected': [
+                    dict(articleId=row['item']['articleId'], score=row['score'],
+                         hits=row['item']['topicHits']) for row in rows]})
 
 
 def select_weekly_focus(services, *, from_date: str, to_date: str,
@@ -880,26 +890,27 @@ def select_weekly_focus(services, *, from_date: str, to_date: str,
                                   rules=topic_rules,
                                   local_rules=view.localRules if view else None,
                                   territory=view.query.territoryPreference if view else (),
-                                  priors=priors)
+                                  priors=priors, max_attempts=WEEKLY_TOPIC_MAX_ATTEMPTS)
             if selection_log is not None:
                 selection_log[board] = focus['selection']
-            # Graph clues may enrich only the articles that passed topic ranking.
-            chosen = subset_snapshot(service.snapshot,
-                                     [item['articleId'] for item in focus['items']])
-            chosen_service = SnapshotService(chosen)
-            if focus['items'] and selector == 'action':
-                graph_focus = _action_focus(chosen_service, board, from_date, to_date,
-                                             board_edges, board_top, priors=priors)
-                if graph_focus['items']:
-                    focus['brief'] += '\n' + graph_focus['brief']
-            elif focus['items'] and selector == 'policy':
-                chosen_services = {board: chosen_service}
-                chains = build_relation_dossier(chosen_services, from_date=from_date,
-                                                 to_date=to_date, max_chains=60)
-                graph_focus = _policy_focus(chosen_services, chains, board,
-                                             from_date, to_date, board_top)
-                if graph_focus['items']:
-                    focus['brief'] += '\n' + graph_focus['brief']
+            # Keep graph clues scoped to the current batch, including retry batches.
+            for batch in [focus, *focus.get('retryBatches', [])]:
+                chosen = subset_snapshot(service.snapshot,
+                                         [item['articleId'] for item in batch['items']])
+                chosen_service = SnapshotService(chosen)
+                if batch['items'] and selector == 'action':
+                    graph_focus = _action_focus(chosen_service, board, from_date, to_date,
+                                                 board_edges, board_top, priors=priors)
+                    if graph_focus['items']:
+                        batch['brief'] += '\n' + graph_focus['brief']
+                elif batch['items'] and selector == 'policy':
+                    chosen_services = {board: chosen_service}
+                    chains = build_relation_dossier(chosen_services, from_date=from_date,
+                                                     to_date=to_date, max_chains=60)
+                    graph_focus = _policy_focus(chosen_services, chains, board,
+                                                 from_date, to_date, board_top)
+                    if graph_focus['items']:
+                        batch['brief'] += '\n' + graph_focus['brief']
         elif selector == 'action':
             focus = _action_focus(_service_for(services, board), board,
                                   from_date, to_date, board_edges, board_top,
@@ -913,10 +924,11 @@ def select_weekly_focus(services, *, from_date: str, to_date: str,
         else:
             continue
         if focus.get('items'):
-            focus['prompt'] = view.prompt if view else ''
-            focus['format'] = getattr(view, 'format', 'four-part')
-            if view and view.purpose:
-                focus['brief'] += '\n本板块关注点：' + view.purpose
+            for batch in [focus, *focus.get('retryBatches', [])]:
+                batch['prompt'] = view.prompt if view else ''
+                batch['format'] = getattr(view, 'format', 'four-part')
+                if view and view.purpose:
+                    batch['brief'] += '\n本板块关注点：' + view.purpose
             result[board] = focus
         else:
             logger.info('weekly board omitted: board=%s reason=no qualifying '

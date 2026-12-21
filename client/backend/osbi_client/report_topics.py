@@ -5,6 +5,8 @@ import unicodedata
 
 from .shadow_snapshot import ShadowSnapshot, SnapshotService
 
+WEEKLY_TOPIC_MAX_ATTEMPTS = 3
+
 
 def matching_terms(text, terms):
     """Match normalized text, with Latin boundaries that still allow AI社工."""

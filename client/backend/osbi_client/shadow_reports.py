@@ -461,6 +461,12 @@ async def run_weekly(daemon, *, from_date: str = '', to_date: str = '',
                                  weekly_intro=config.nodeRules.weeklyIntro,
                                  analyst_prompt=task.prompt, services=services,
                                  prior_policies=prior_policies)
+    reported = written['acceptedFocus']
+    for board, selection in selection_log.items():
+        selection_log[board] = {
+            **selection,
+            'selected': reported.get(board, {}).get('selection', {}).get('selected', []),
+            'attempts': written['selectionAttempts'].get(board, [])}
     data_scarce = not written['sections']
     dossier = written.get('dossier', {})
     stamp = today.strftime('%Y%m%d')
@@ -469,7 +475,6 @@ async def run_weekly(daemon, *, from_date: str = '', to_date: str = '',
     saved = _save_outputs(written['markdown'], written['pushText'], directory, stamp,
                           docx_filename=task.docxFilename)
     digest_path = saved.get('txt', '')
-    reported = {board: focus[board] for board in written['sections']}
     if reported:
         record_shadow_hotspots(daemon.state, customer, to_date, reported, profile)
     delivery = await _deliver(profile_config, task, written['pushText'], send=send)
