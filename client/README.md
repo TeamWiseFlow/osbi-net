@@ -92,11 +92,11 @@ For example, download the domestic script and install a specific release:
 
 ```bash
 curl -fsSL https://raw.atomgit.com/wiseflow/osbi-net/raw/dev/client/install-atomgit.sh -o /tmp/osbi-install.sh
-bash /tmp/osbi-install.sh --tag v0.1.1 --proxy http://127.0.0.1:7890 \
+bash /tmp/osbi-install.sh --tag v0.1.2 --proxy http://127.0.0.1:7890 \
   --github-proxy https://ghfast.top --wechat-container mimicwx-linux
 ```
 
-The `v0.1.1` tarball includes these installer and runtime changes. Updating an
+The `v0.1.2` tarball includes these installer and runtime changes. Updating an
 installer script does not change an existing release archive; each new version
 is built from its tag after merging `dev` into `master`.
 
